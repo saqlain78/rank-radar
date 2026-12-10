@@ -32,8 +32,9 @@ app.post("/api/create", async (req, res) => {
       .map(k => k.trim().toLowerCase()).filter(Boolean);
 
     if (!asinList.length) return res.status(400).json({ error: "At least 1 ASIN required" });
+    if (asinList.length > 10) return res.status(400).json({ error: "Max 10 ASINs per tracker" });
     if (!kwList.length) return res.status(400).json({ error: "At least 1 keyword required" });
-    if (kwList.length > 50) return res.status(400).json({ error: "Max 50 keywords allowed" });
+    if (kwList.length > 50) return res.status(400).json({ error: "Max 50 keywords per tracker" });
 
     const id = uuidv4().slice(0, 8);
     const mp = marketplace || "amazon.com";
