@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rank Radar - Dashboard</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0e17;color:#e1e4e8}
+.header{background:#161b22;border-bottom:1px solid #30363d;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+.header h1{font-size:18px;color:#58a6ff}
+.header .info{font-size:12px;color:#8b949e}
+.header .actions{display:flex;gap:8px;align-items:center}
+.btn{padding:7px 14px;border:1px solid #30363d;border-radius:6px;background:#21262d;color:#c9d1d9;cursor:pointer;font-size:12px;transition:.2s}
+.btn:hover{background:#30363d}
+.btn-green{background:#238636;border-color:#2ea043;color:#fff}
+.btn-green:hover{background:#2ea043}
+.container{max-width:1400px;margin:0 auto;padding:20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.stat{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:16px}
+.stat .label{font-size:11px;color:#8b949e;text-transform:uppercase;letter-spacing:.5px}
+.stat .val{font-size:26px;font-weight:700;margin-top:2px}
+
+.scan-banner{background:#1f6feb22;border:1px solid #1f6feb44;border-radius:8px;padding:12px 16px;margin-bottom:16px;display:flex;align-items:center;gap:10px;font-size:13px}
+.scan-banner.done{background:#2ea04322;border-color:#2ea04344}
+.scan-banner.scanning{background:#9e6a0322;border-color:#9e6a0344}
+.spinner{display:inline-block;width:14px;height:14px;border:2px solid #fff3;border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.tabs{display:flex;gap:0;margin-bottom:16px;border:1px solid #30363d;border-radius:6px;overflow:hidden;width:fit-content}
+.tab{padding:8px 16px;background:#21262d;cursor:pointer;font-size:13px;border-right:1px solid #30363d}
+.tab:last-child{border-right:none}
+.tab.active{background:#1f6feb;color:#fff}
+.tab-content{display:none}
+.tab-content.active{display:block}
+
+.asin-selector{margin-bottom:12px;display:flex;gap:8px;flex-wrap:wrap}
+.asin-chip{padding:4px 12px;border-radius:14px;background:#21262d;border:1px solid #30363d;cursor:pointer;font-size:12px;font-family:monospace}
+.asin-chip.active{background:#1f6feb;border-color:#58a6ff;color:#fff}
+
+table{width:100%;border-collapse:collapse;background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden}
+thead{background:#21262d}
+th{padding:10px 12px;text-align:left;font-size:11px;text-transform:uppercase;color:#8b949e;letter-spacing:.5px;border-bottom:1px solid #30363d}
+td{padding:10px 12px;border-bottom:1px solid #21262d;font-size:13px}
+tr:hover{background:#1c2128}
+
+.badge{display:inline-block;padding:2px 10px;border-radius:12px;font-weight:600;font-size:12px;min-width:32px;text-align:center}
+.b1{background:#1a7f37;color:#fff}
+.b2{background:#1f6feb;color:#fff}
+.b3{background:#9e6a03;color:#fff}
+.b4{background:#6e40c9;color:#fff}
+.b5{background:#30363d;color:#8b949e}
+.bn{background:#21262d;color:#484f58}
+.up{color:#3fb950}
+.down{color:#f85149}
+.same{color:#8b949e}
+
+.heatmap{border-collapse:collapse;font-size:11px;width:100%;overflow-x:auto;display:block}
+.heatmap th,.heatmap td{padding:5px 7px;border:1px solid #21262d;text-align:center;white-space:nowrap}
+.heatmap th{background:#21262d;position:sticky;top:0}
+.heatmap .kw{text-align:left;position:sticky;left:0;background:#161b22;min-width:180px;max-width:280px;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+.heatmap td.h1{background:#1a7f37;color:#fff}
+.heatmap td.h2{background:#1f6feb;color:#fff}
+.heatmap td.h3{background:#9e6a03;color:#fff}
+.heatmap td.h4{background:#6e40c9;color:#fff}
+.heatmap td.h5{background:#30363d;color:#8b949e}
+.heatmap td.hn{background:#0d1117;color:#484f58}
+
+.legend{display:flex;gap:12px;font-size:11px;margin-top:10px;flex-wrap:wrap}
+.legend span{display:flex;align-items:center;gap:4px}
+.legend .dot{width:12px;height:12px;border-radius:3px}
+
+footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
+</style>
+</head>
+<body>
+<div class="header">
+  <div>
+    <h1 id="trackerName">Rank Radar</h1>
+    <div class="info" id="trackerInfo">Loading...</div>
+  </div>
+  <div class="actions">
+    <span class="info" id="lastScan">--</span>
+    <button class="btn btn-green" id="scanBtn" onclick="triggerScan()">&#x25B6; Refresh Now</button>
+    <a href="/" class="btn">+ New Tracker</a>
+  </div>
+</div>
+
+<div class="container">
+  <div class="scan-banner" id="scanBanner" style="display:none">
+    <span class="spinner"></span>
+    <span id="scanText">Scanning keywords...</span>
+  </div>
+
+  <div class="stats" id="statsRow">
+    <div class="stat"><div class="label">Keywords</div><div class="val" id="sKw">--</div></div>
+    <div class="stat"><div class="label">ASINs</div><div class="val" id="sAs">--</div></div>
+    <div class="stat"><div class="label">Top 10</div><div class="val" id="sT10">--</div></div>
+    <div class="stat"><div class="label">Avg Rank</div><div class="val" id="sAvg">--</div></div>
+    <div class="stat"><div class="label">Not Ranking</div><div class="val" id="sNr">--</div></div>
+  </div>
+
+  <div class="asin-selector" id="asinSelector"></div>
+
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('table',this)">Rankings Table</div>
+    <div class="tab" onclick="switchTab('heatmap',this)">Heatmap</div>
+  </div>
+
+  <div class="tab-content active" id="tableTab">
+    <table>
+      <thead><tr><th>#</th><th>Keyword</th><th>ASIN</th><th>Rank</th><th>Page</th><th>Change</th><th>Spons.</th><th>Checked</th></tr></thead>
+      <tbody id="tbody"><tr><td colspan="8" style="text-align:center;color:#8b949e;padding:30px">Loading rankings...</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="tab-content" id="heatmapTab">
+    <div id="heatmapBox"><p style="color:#8b949e;text-align:center;padding:30px">Loading heatmap data...</p></div>
+  </div>
+</div>
+
+<footer>Rank Radar - Free Amazon Keyword Rank Tracker</footer>
+
+<script>
+const TID = window.location.pathname.split('/').pop();
+let tracker = null, rankings = [], currentAsin = null;
+
+async function load() {
+  const r = await fetch(`/api/rankings/${TID}`);
+  const d = await r.json();
+  tracker = d.tracker;
+  rankings = d.rankings || [];
+  if (!currentAsin && tracker.asins.length) currentAsin = tracker.asins[0];
+
+  document.getElementById('trackerName').textContent = tracker.name;
+  document.getElementById('trackerInfo').textContent = `${tracker.marketplace} | ${tracker.asins.length} ASINs | ${tracker.keywords.length} Keywords`;
+  document.getElementById('lastScan').textContent = tracker.last_scan ? 'Last: ' + tracker.last_scan.slice(0,16).replace('T',' ') : '';
+  document.title = tracker.name + ' - Rank Radar';
+
+  renderAsinChips();
+  renderTable();
+  updateStats();
+  checkScanStatus();
+}
+
+function renderAsinChips() {
+  document.getElementById('asinSelector').innerHTML = tracker.asins.map(a =>
+    `<span class="asin-chip ${a===currentAsin?'active':''}" onclick="pickAsin('${a}')">${a}</span>`
+  ).join('');
+}
+
+function pickAsin(a) { currentAsin = a; renderAsinChips(); renderTable(); updateStats(); loadHeatmap(); }
+
+function renderTable() {
+  const rows = rankings.filter(r => !currentAsin || r.asin === currentAsin);
+  if (!rows.length) {
+    document.getElementById('tbody').innerHTML = '<tr><td colspan="8" style="text-align:center;color:#8b949e;padding:30px">No data yet. First scan may take a few minutes.</td></tr>';
+    return;
+  }
+  document.getElementById('tbody').innerHTML = rows.map((r,i) => {
+    const p = r.position;
+    let bc = 'bn', disp = 'N/R';
+    if (p != null) { disp = p; bc = p<=3?'b1':p<=10?'b2':p<=20?'b3':p<=50?'b4':'b5'; }
+    let ch = '<span class="same">--</span>';
+    if (r.change != null) {
+      if (r.change > 0) ch = `<span class="up">&#9650; ${r.change}</span>`;
+      else if (r.change < 0) ch = `<span class="down">&#9660; ${Math.abs(r.change)}</span>`;
+      else ch = '<span class="same">&#8212;</span>';
+    }
+    return `<tr><td>${i+1}</td><td>${esc(r.keyword)}</td><td><code>${r.asin}</code></td><td><span class="badge ${bc}">${disp}</span></td><td>${r.page||'--'}</td><td>${ch}</td><td>${r.sponsored?'Yes':''}</td><td style="color:#8b949e;font-size:11px">${r.checked_at?r.checked_at.slice(0,16).replace('T',' '):''}</td></tr>`;
+  }).join('');
+}
+
+function updateStats() {
+  const rows = rankings.filter(r => !currentAsin || r.asin === currentAsin);
+  const kws = new Set(rows.map(r => r.keyword));
+  const ranked = rows.filter(r => r.position != null);
+  const t10 = ranked.filter(r => r.position <= 10);
+  const avg = ranked.length ? (ranked.reduce((s,r) => s+r.position, 0) / ranked.length).toFixed(1) : '--';
+  document.getElementById('sKw').textContent = kws.size;
+  document.getElementById('sAs').textContent = tracker ? tracker.asins.length : '--';
+  document.getElementById('sT10').textContent = t10.length;
+  document.getElementById('sAvg').textContent = avg;
+  document.getElementById('sNr').textContent = rows.filter(r => r.position == null).length;
+}
+
+async function loadHeatmap() {
+  if (!currentAsin) return;
+  const r = await fetch(`/api/heatmap/${TID}?asin=${currentAsin}&days=30`);
+  const d = await r.json();
+  const box = document.getElementById('heatmapBox');
+  if (!d.dates?.length) { box.innerHTML = '<p style="color:#8b949e;text-align:center;padding:30px">Need at least 2 days of data for heatmap.</p>'; return; }
+
+  const kws = Object.keys(d.matrix).sort();
+  let h = '<table class="heatmap"><thead><tr><th class="kw">Keyword</th>';
+  d.dates.forEach(dt => { h += `<th>${dt.slice(5)}</th>`; });
+  h += '</tr></thead><tbody>';
+  kws.forEach(kw => {
+    h += `<tr><td class="kw" title="${esc(kw)}">${esc(kw)}</td>`;
+    d.dates.forEach(dt => {
+      const p = d.matrix[kw]?.[dt];
+      let c='hn', v='--';
+      if (p!=null) { v=p; c=p<=3?'h1':p<=10?'h2':p<=20?'h3':p<=50?'h4':'h5'; }
+      h += `<td class="${c}">${v}</td>`;
+    });
+    h += '</tr>';
+  });
+  h += '</tbody></table>';
+  h += '<div class="legend"><span><div class="dot" style="background:#1a7f37"></div>Top 3</span><span><div class="dot" style="background:#1f6feb"></div>Top 10</span><span><div class="dot" style="background:#9e6a03"></div>Top 20</span><span><div class="dot" style="background:#6e40c9"></div>Top 50</span><span><div class="dot" style="background:#30363d"></div>50+</span><span><div class="dot" style="background:#0d1117;border:1px solid #30363d"></div>N/R</span></div>';
+  box.innerHTML = h;
+}
+
+function switchTab(name, el) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById(name+'Tab').classList.add('active');
+  if (name === 'heatmap') loadHeatmap();
+}
+
+async function triggerScan() {
+  const btn = document.getElementById('scanBtn');
+  btn.disabled = true; btn.textContent = 'Queued...';
+  await fetch(`/api/scan/${TID}`, { method: 'POST' });
+  checkScanStatus();
+}
+
+async function checkScanStatus() {
+  const r = await fetch(`/api/scan-status/${TID}`);
+  const d = await r.json();
+  const banner = document.getElementById('scanBanner');
+  const btn = document.getElementById('scanBtn');
+  if (d.status === 'scanning' || d.queued) {
+    banner.style.display = 'flex';
+    banner.className = 'scan-banner scanning';
+    document.getElementById('scanText').textContent = 'Scanning keywords... Rankings will update automatically.';
+    btn.disabled = true; btn.textContent = 'Scanning...';
+    setTimeout(() => { load(); checkScanStatus(); }, 15000);
+  } else if (d.status === 'done') {
+    banner.style.display = 'flex';
+    banner.className = 'scan-banner done';
+    document.getElementById('scanText').textContent = 'Scan complete! Showing latest rankings.';
+    banner.querySelector('.spinner').style.display = 'none';
+    btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
+    setTimeout(() => { banner.style.display = 'none'; }, 5000);
+  } else {
+    banner.style.display = 'none';
+    btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
+  }
+}
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rank Radar - Free Amazon Keyword Rank Tracker</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#0a0e17;color:#e1e4e8;min-height:100vh}
+.hero{text-align:center;padding:60px 20px 40px}
+.hero h1{font-size:42px;font-weight:800;background:linear-gradient(135deg,#58a6ff,#3fb950);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+.hero p{color:#8b949e;font-size:18px;margin-top:12px;max-width:600px;margin-left:auto;margin-right:auto}
+.hero .badge{display:inline-block;background:#1f6feb22;color:#58a6ff;padding:6px 16px;border-radius:20px;font-size:13px;margin-bottom:20px;border:1px solid #1f6feb44}
+.features{display:flex;gap:16px;justify-content:center;margin-top:30px;flex-wrap:wrap;padding:0 20px}
+.feature{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:20px;width:200px;text-align:center}
+.feature .icon{font-size:28px;margin-bottom:8px}
+.feature h3{font-size:14px;margin-bottom:4px}
+.feature p{font-size:12px;color:#8b949e}
+.form-container{max-width:600px;margin:40px auto;padding:0 20px}
+.form-card{background:#161b22;border:1px solid #30363d;border-radius:16px;padding:32px}
+.form-card h2{font-size:22px;margin-bottom:20px;color:#fff}
+.field{margin-bottom:18px}
+.field label{display:block;font-size:13px;color:#8b949e;margin-bottom:6px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+.field input,.field select,.field textarea{width:100%;padding:10px 14px;border:1px solid #30363d;border-radius:8px;background:#0d1117;color:#c9d1d9;font-size:14px;font-family:inherit;transition:.2s}
+.field input:focus,.field select:focus,.field textarea:focus{outline:none;border-color:#58a6ff;box-shadow:0 0 0 3px #58a6ff22}
+.field textarea{resize:vertical;min-height:100px}
+.field .hint{font-size:11px;color:#484f58;margin-top:4px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.btn-submit{width:100%;padding:14px;border:none;border-radius:10px;background:linear-gradient(135deg,#238636,#2ea043);color:#fff;font-size:16px;font-weight:700;cursor:pointer;transition:.2s;margin-top:8px}
+.btn-submit:hover{transform:translateY(-1px);box-shadow:0 4px 20px #238636aa}
+.btn-submit:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.result{display:none;margin-top:20px;padding:20px;background:#0d1117;border:1px solid #2ea043;border-radius:12px;text-align:center}
+.result h3{color:#3fb950;margin-bottom:8px}
+.result a{color:#58a6ff;font-size:18px;font-weight:600;word-break:break-all}
+.result .copy-btn{display:inline-block;margin-top:10px;padding:8px 20px;background:#21262d;border:1px solid #30363d;border-radius:6px;color:#c9d1d9;cursor:pointer;font-size:13px}
+.result .copy-btn:hover{background:#30363d}
+.spinner{display:inline-block;width:16px;height:16px;border:2px solid #fff3;border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite;margin-right:6px;vertical-align:middle}
+@keyframes spin{to{transform:rotate(360deg)}}
+footer{text-align:center;padding:40px;color:#484f58;font-size:12px}
+</style>
+</head>
+<body>
+<div class="hero">
+  <div class="badge">100% FREE - No Credit Card Required</div>
+  <h1>Rank Radar</h1>
+  <p>Track your Amazon product rankings for any keyword in real-time. Get a shareable link with daily updates. Free forever.</p>
+  <div class="features">
+    <div class="feature"><div class="icon">&#x1F50D;</div><h3>Accurate Ranks</h3><p>Real organic position from Amazon search</p></div>
+    <div class="feature"><div class="icon">&#x1F4CA;</div><h3>Daily Updates</h3><p>Auto-refreshes every 24 hours</p></div>
+    <div class="feature"><div class="icon">&#x1F517;</div><h3>Shareable Link</h3><p>Share with clients or team</p></div>
+    <div class="feature"><div class="icon">&#x1F30D;</div><h3>US + UK</h3><p>Amazon.com & Amazon.co.uk</p></div>
+  </div>
+</div>
+
+<div class="form-container">
+  <div class="form-card">
+    <h2>Create Your Rank Tracker</h2>
+    <form id="createForm" onsubmit="return handleSubmit(event)">
+      <div class="row">
+        <div class="field">
+          <label>Tracker Name</label>
+          <input type="text" id="name" placeholder="e.g. My Brand Q4" required>
+        </div>
+        <div class="field">
+          <label>Marketplace</label>
+          <select id="marketplace">
+            <option value="amazon.com">Amazon.com (US)</option>
+            <option value="amazon.co.uk">Amazon.co.uk (UK)</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label>ASINs</label>
+        <textarea id="asins" placeholder="B0XXXXXXXXX&#10;B0YYYYYYYYY" rows="3" required></textarea>
+        <div class="hint">One ASIN per line, or comma-separated. Max 10 ASINs.</div>
+      </div>
+      <div class="field">
+        <label>Keywords</label>
+        <textarea id="keywords" placeholder="bluetooth speaker&#10;wireless earbuds&#10;portable charger" rows="6" required></textarea>
+        <div class="hint">One keyword per line. Max 50 keywords.</div>
+      </div>
+      <button type="submit" class="btn-submit" id="submitBtn">Create Tracker & Start Scanning</button>
+    </form>
+    <div class="result" id="result">
+      <h3>Your Rank Tracker is Ready!</h3>
+      <p>Rankings will start appearing in a few minutes.</p>
+      <a id="trackerLink" href="#" target="_blank"></a><br>
+      <span class="copy-btn" onclick="copyLink()">Copy Link</span>
+    </div>
+  </div>
+</div>
+
+<footer>Rank Radar - Free Amazon Keyword Rank Tracker | Built to beat the paid tools</footer>
+
+<script>
+async function handleSubmit(e) {
+  e.preventDefault();
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span>Creating...';
+
+  const data = {
+    name: document.getElementById('name').value.trim(),
+    marketplace: document.getElementById('marketplace').value,
+    asins: document.getElementById('asins').value.trim(),
+    keywords: document.getElementById('keywords').value.trim(),
+  };
+
+  try {
+    const resp = await fetch('/api/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const result = await resp.json();
+    if (result.error) {
+      alert('Error: ' + result.error);
+      btn.disabled = false;
+      btn.textContent = 'Create Tracker & Start Scanning';
+      return;
+    }
+    const fullUrl = window.location.origin + result.url;
+    document.getElementById('trackerLink').href = fullUrl;
+    document.getElementById('trackerLink').textContent = fullUrl;
+    document.getElementById('result').style.display = 'block';
+    btn.textContent = 'Tracker Created!';
+  } catch (err) {
+    alert('Failed: ' + err.message);
+    btn.disabled = false;
+    btn.textContent = 'Create Tracker & Start Scanning';
+  }
+}
+function copyLink() {
+  const url = document.getElementById('trackerLink').textContent;
+  navigator.clipboard.writeText(url).then(() => {
+    document.querySelector('.copy-btn').textContent = 'Copied!';
+    setTimeout(() => document.querySelector('.copy-btn').textContent = 'Copy Link', 2000);
+  });
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rank Radar - Keyword Tracker</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f1117; color: #e1e4e8; }
+        .header { background: #161b22; border-bottom: 1px solid #30363d; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; }
+        .header h1 { font-size: 20px; color: #58a6ff; }
+        .header .actions { display: flex; gap: 10px; }
+        .btn { padding: 8px 16px; border: 1px solid #30363d; border-radius: 6px; background: #21262d; color: #c9d1d9; cursor: pointer; font-size: 13px; transition: 0.2s; }
+        .btn:hover { background: #30363d; }
+        .btn-primary { background: #238636; border-color: #2ea043; color: #fff; }
+        .btn-primary:hover { background: #2ea043; }
+        .btn-danger { background: #da3633; border-color: #f85149; }
+
+        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
+
+        .stats-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
+        .stat-card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; }
+        .stat-card .label { font-size: 12px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; }
+        .stat-card .value { font-size: 28px; font-weight: 700; margin-top: 4px; }
+        .stat-card .sub { font-size: 12px; color: #8b949e; margin-top: 2px; }
+
+        .brand-tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+        .brand-tab { padding: 6px 14px; border-radius: 20px; background: #21262d; border: 1px solid #30363d; cursor: pointer; font-size: 13px; }
+        .brand-tab.active { background: #1f6feb; border-color: #58a6ff; color: #fff; }
+
+        .filter-bar { display: flex; gap: 12px; margin-bottom: 20px; align-items: center; }
+        .filter-bar select, .filter-bar input { padding: 6px 12px; border: 1px solid #30363d; border-radius: 6px; background: #0d1117; color: #c9d1d9; font-size: 13px; }
+
+        .rank-table { width: 100%; border-collapse: collapse; background: #161b22; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
+        .rank-table thead { background: #21262d; }
+        .rank-table th { padding: 10px 14px; text-align: left; font-size: 12px; text-transform: uppercase; color: #8b949e; letter-spacing: 0.5px; border-bottom: 1px solid #30363d; }
+        .rank-table td { padding: 10px 14px; border-bottom: 1px solid #21262d; font-size: 13px; }
+        .rank-table tr:hover { background: #1c2128; }
+
+        .rank-badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-weight: 600; font-size: 13px; min-width: 36px; text-align: center; }
+        .rank-top3 { background: #1a7f37; color: #fff; }
+        .rank-top10 { background: #1f6feb; color: #fff; }
+        .rank-top20 { background: #9e6a03; color: #fff; }
+        .rank-top50 { background: #6e40c9; color: #fff; }
+        .rank-beyond { background: #30363d; color: #8b949e; }
+        .rank-none { background: #21262d; color: #484f58; }
+
+        .change-up { color: #3fb950; }
+        .change-down { color: #f85149; }
+        .change-same { color: #8b949e; }
+
+        .heatmap-container { margin-top: 24px; overflow-x: auto; }
+        .heatmap { border-collapse: collapse; font-size: 11px; }
+        .heatmap th, .heatmap td { padding: 6px 8px; border: 1px solid #21262d; text-align: center; white-space: nowrap; }
+        .heatmap th { background: #21262d; position: sticky; top: 0; }
+        .heatmap .kw-cell { text-align: left; position: sticky; left: 0; background: #161b22; min-width: 200px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+        .heatmap td.r1 { background: #1a7f37; color: #fff; }
+        .heatmap td.r2 { background: #1f6feb; color: #fff; }
+        .heatmap td.r3 { background: #9e6a03; color: #fff; }
+        .heatmap td.r4 { background: #6e40c9; color: #fff; }
+        .heatmap td.r5 { background: #30363d; color: #8b949e; }
+        .heatmap td.rn { background: #0d1117; color: #484f58; }
+
+        .last-check { font-size: 12px; color: #8b949e; }
+        .loading { text-align: center; padding: 40px; color: #8b949e; }
+        .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid #30363d; border-top-color: #58a6ff; border-radius: 50%; animation: spin 0.8s linear infinite; margin-right: 8px; vertical-align: middle; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .view-tabs { display: flex; gap: 0; margin-bottom: 20px; border: 1px solid #30363d; border-radius: 6px; overflow: hidden; width: fit-content; }
+        .view-tab { padding: 8px 16px; background: #21262d; cursor: pointer; font-size: 13px; border-right: 1px solid #30363d; }
+        .view-tab:last-child { border-right: none; }
+        .view-tab.active { background: #1f6feb; color: #fff; }
+
+        .config-panel { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; margin-bottom: 20px; display: none; }
+        .config-panel.show { display: block; }
+        .config-panel h3 { margin-bottom: 12px; color: #58a6ff; }
+        .config-panel textarea { width: 100%; height: 300px; background: #0d1117; color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-family: monospace; font-size: 13px; resize: vertical; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>&#x1F4E1; Rank Radar</h1>
+        <div class="actions">
+            <span class="last-check" id="lastCheck">Last check: --</span>
+            <button class="btn" onclick="toggleConfig()">&#x2699; Config</button>
+            <button class="btn btn-primary" id="scanBtn" onclick="runScan()">&#x25B6; Run Scan Now</button>
+        </div>
+    </div>
+
+    <div class="container">
+        <div class="config-panel" id="configPanel">
+            <h3>Configuration (config.json)</h3>
+            <textarea id="configEditor"></textarea>
+            <div style="margin-top:10px; display:flex; gap:10px;">
+                <button class="btn btn-primary" onclick="saveConfig()">Save Config</button>
+                <button class="btn" onclick="toggleConfig()">Cancel</button>
+            </div>
+        </div>
+
+        <div class="stats-row" id="statsRow">
+            <div class="stat-card"><div class="label">Keywords Tracked</div><div class="value" id="statKeywords">--</div></div>
+            <div class="stat-card"><div class="label">Top 10 Rankings</div><div class="value" id="statTop10">--</div></div>
+            <div class="stat-card"><div class="label">Avg Position</div><div class="value" id="statAvg">--</div></div>
+            <div class="stat-card"><div class="label">Not Ranking</div><div class="value" id="statNone">--</div><div class="sub">Beyond page 3</div></div>
+        </div>
+
+        <div class="brand-tabs" id="brandTabs"></div>
+
+        <div class="view-tabs">
+            <div class="view-tab active" onclick="switchView('table')">Table View</div>
+            <div class="view-tab" onclick="switchView('heatmap')">Heatmap / Radar</div>
+        </div>
+
+        <div class="tab-content active" id="tableView">
+            <table class="rank-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Keyword</th>
+                        <th>ASIN</th>
+                        <th>Current Rank</th>
+                        <th>Page</th>
+                        <th>Change (vs Yesterday)</th>
+                        <th>Sponsored</th>
+                        <th>Last Checked</th>
+                    </tr>
+                </thead>
+                <tbody id="rankTableBody">
+                    <tr><td colspan="8" class="loading">Loading data...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="tab-content" id="heatmapView">
+            <div class="heatmap-container" id="heatmapContainer">
+                <div class="loading">Select a brand and ASIN to view heatmap</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentBrand = null;
+        let allData = [];
+        let scanRunning = false;
+
+        async function loadData() {
+            const resp = await fetch('/api/rankings');
+            const data = await resp.json();
+            allData = data.rankings || [];
+            const brands = [...new Set(allData.map(r => r.brand))];
+            if (!currentBrand && brands.length) currentBrand = brands[0];
+            renderBrandTabs(brands);
+            renderTable();
+            updateStats();
+            if (data.last_check) {
+                document.getElementById('lastCheck').textContent = 'Last check: ' + data.last_check;
+            }
+        }
+
+        function renderBrandTabs(brands) {
+            const el = document.getElementById('brandTabs');
+            el.innerHTML = brands.map(b =>
+                `<div class="brand-tab ${b === currentBrand ? 'active' : ''}" onclick="selectBrand('${b}')">${b}</div>`
+            ).join('');
+        }
+
+        function selectBrand(brand) {
+            currentBrand = brand;
+            loadData();
+        }
+
+        function renderTable() {
+            const filtered = allData.filter(r => !currentBrand || r.brand === currentBrand);
+            const tbody = document.getElementById('rankTableBody');
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="8" class="loading">No data yet. Add keywords in config and run a scan.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = filtered.map((r, i) => {
+                const pos = r.position;
+                let badgeClass = 'rank-none';
+                let display = 'N/R';
+                if (pos !== null) {
+                    display = pos;
+                    if (pos <= 3) badgeClass = 'rank-top3';
+                    else if (pos <= 10) badgeClass = 'rank-top10';
+                    else if (pos <= 20) badgeClass = 'rank-top20';
+                    else if (pos <= 50) badgeClass = 'rank-top50';
+                    else badgeClass = 'rank-beyond';
+                }
+                let changeHtml = '<span class="change-same">--</span>';
+                if (r.change !== null && r.change !== undefined) {
+                    if (r.change > 0) changeHtml = `<span class="change-up">&#x25B2; ${r.change}</span>`;
+                    else if (r.change < 0) changeHtml = `<span class="change-down">&#x25BC; ${Math.abs(r.change)}</span>`;
+                    else changeHtml = '<span class="change-same">&#x2500;</span>';
+                }
+                return `<tr>
+                    <td>${i + 1}</td>
+                    <td>${r.keyword}</td>
+                    <td><code>${r.asin}</code></td>
+                    <td><span class="rank-badge ${badgeClass}">${display}</span></td>
+                    <td>${r.page || '--'}</td>
+                    <td>${changeHtml}</td>
+                    <td>${r.sponsored ? '&#x1F4B0;' : ''}</td>
+                    <td style="color:#8b949e">${r.checked_at ? r.checked_at.slice(0,16).replace('T',' ') : '--'}</td>
+                </tr>`;
+            }).join('');
+        }
+
+        function updateStats() {
+            const filtered = allData.filter(r => !currentBrand || r.brand === currentBrand);
+            const keywords = new Set(filtered.map(r => r.keyword));
+            const ranked = filtered.filter(r => r.position !== null);
+            const top10 = ranked.filter(r => r.position <= 10);
+            const avg = ranked.length ? (ranked.reduce((s, r) => s + r.position, 0) / ranked.length).toFixed(1) : '--';
+            const notRanking = filtered.filter(r => r.position === null).length;
+
+            document.getElementById('statKeywords').textContent = keywords.size;
+            document.getElementById('statTop10').textContent = top10.length;
+            document.getElementById('statAvg').textContent = avg;
+            document.getElementById('statNone').textContent = notRanking;
+        }
+
+        function switchView(view) {
+            document.querySelectorAll('.view-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            event.target.classList.add('active');
+            document.getElementById(view + 'View').classList.add('active');
+            if (view === 'heatmap') loadHeatmap();
+        }
+
+        async function loadHeatmap() {
+            if (!currentBrand) return;
+            const asins = [...new Set(allData.filter(r => r.brand === currentBrand).map(r => r.asin))];
+            if (!asins.length) return;
+            const asin = asins[0];
+
+            const resp = await fetch(`/api/heatmap?brand=${encodeURIComponent(currentBrand)}&asin=${asin}&days=30`);
+            const data = await resp.json();
+            renderHeatmap(data);
+        }
+
+        function renderHeatmap(data) {
+            const container = document.getElementById('heatmapContainer');
+            if (!data.dates || !data.dates.length) {
+                container.innerHTML = '<div class="loading">No historical data yet. Run scans for a few days to see the heatmap.</div>';
+                return;
+            }
+            const dates = data.dates;
+            const matrix = data.matrix;
+            const keywords = Object.keys(matrix).sort();
+
+            let html = '<table class="heatmap"><thead><tr><th class="kw-cell">Keyword</th>';
+            dates.forEach(d => { html += `<th>${d.slice(5)}</th>`; });
+            html += '</tr></thead><tbody>';
+
+            keywords.forEach(kw => {
+                html += `<tr><td class="kw-cell" title="${kw}">${kw}</td>`;
+                dates.forEach(d => {
+                    const pos = matrix[kw][d];
+                    let cls = 'rn', display = '--';
+                    if (pos !== undefined && pos !== null) {
+                        display = pos;
+                        if (pos <= 3) cls = 'r1';
+                        else if (pos <= 10) cls = 'r2';
+                        else if (pos <= 20) cls = 'r3';
+                        else if (pos <= 50) cls = 'r4';
+                        else cls = 'r5';
+                    }
+                    html += `<td class="${cls}">${display}</td>`;
+                });
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+
+            html += '<div style="margin-top:12px; display:flex; gap:12px; font-size:12px;">';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#1a7f37;border-radius:3px;vertical-align:middle;"></span> Top 3</span>';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#1f6feb;border-radius:3px;vertical-align:middle;"></span> Top 10</span>';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#9e6a03;border-radius:3px;vertical-align:middle;"></span> Top 20</span>';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#6e40c9;border-radius:3px;vertical-align:middle;"></span> Top 50</span>';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#30363d;border-radius:3px;vertical-align:middle;"></span> 50+</span>';
+            html += '<span><span style="display:inline-block;width:14px;height:14px;background:#0d1117;border:1px solid #30363d;border-radius:3px;vertical-align:middle;"></span> Not Ranking</span>';
+            html += '</div>';
+
+            container.innerHTML = html;
+        }
+
+        async function runScan() {
+            if (scanRunning) return;
+            scanRunning = true;
+            const btn = document.getElementById('scanBtn');
+            btn.innerHTML = '<span class="spinner"></span>Scanning...';
+            btn.disabled = true;
+            try {
+                const resp = await fetch('/api/scan', { method: 'POST' });
+                const data = await resp.json();
+                if (data.status === 'ok') {
+                    alert(`Scan complete! Checked ${data.keywords_checked} keywords.`);
+                } else {
+                    alert('Scan error: ' + (data.error || 'Unknown'));
+                }
+            } catch (e) {
+                alert('Scan failed: ' + e.message);
+            }
+            btn.innerHTML = '&#x25B6; Run Scan Now';
+            btn.disabled = false;
+            scanRunning = false;
+            loadData();
+        }
+
+        function toggleConfig() {
+            const panel = document.getElementById('configPanel');
+            if (panel.classList.contains('show')) {
+                panel.classList.remove('show');
+            } else {
+                fetch('/api/config').then(r => r.json()).then(data => {
+                    document.getElementById('configEditor').value = JSON.stringify(data, null, 2);
+                    panel.classList.add('show');
+                });
+            }
+        }
+
+        async function saveConfig() {
+            const text = document.getElementById('configEditor').value;
+            try {
+                JSON.parse(text);
+            } catch (e) {
+                alert('Invalid JSON: ' + e.message);
+                return;
+            }
+            const resp = await fetch('/api/config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: text,
+            });
+            const data = await resp.json();
+            if (data.status === 'ok') {
+                alert('Config saved!');
+                toggleConfig();
+                loadData();
+            } else {
+                alert('Error: ' + data.error);
+            }
+        }
+
+        loadData();
+        setInterval(loadData, 60000);
+    </script>
+</body>
+</html>
