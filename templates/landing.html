@@ -36,7 +36,20 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 .result .copy-btn:hover{background:#30363d}
 .spinner{display:inline-block;width:16px;height:16px;border:2px solid #fff3;border-top-color:#fff;border-radius:50%;animation:spin .6s linear infinite;margin-right:6px;vertical-align:middle}
 @keyframes spin{to{transform:rotate(360deg)}}
+.pricing{max-width:900px;margin:40px auto 0;padding:0 20px}
+.pricing h2{text-align:center;font-size:24px;margin-bottom:20px}
+.tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.tier-card{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:24px;text-align:center}
+.tier-card.popular{border-color:#58a6ff;position:relative}
+.tier-card.popular::before{content:'MOST POPULAR';position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#58a6ff;color:#0a0e17;font-size:10px;font-weight:700;padding:2px 12px;border-radius:10px}
+.tier-card h3{font-size:18px;margin-bottom:4px}
+.tier-card .price{font-size:32px;font-weight:800;margin:12px 0 4px}
+.tier-card .price span{font-size:14px;color:#8b949e;font-weight:400}
+.tier-card ul{list-style:none;text-align:left;margin:16px 0;font-size:13px;color:#8b949e}
+.tier-card ul li{padding:4px 0}
+.tier-card ul li::before{content:'✓ ';color:#3fb950}
 footer{text-align:center;padding:40px;color:#484f58;font-size:12px}
+@media(max-width:700px){.tiers{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -72,12 +85,12 @@ footer{text-align:center;padding:40px;color:#484f58;font-size:12px}
       <div class="field">
         <label>ASINs</label>
         <textarea id="asins" placeholder="B0XXXXXXXXX&#10;B0YYYYYYYYY" rows="3" required></textarea>
-        <div class="hint">One ASIN per line, or comma-separated. Max 10 ASINs.</div>
+        <div class="hint">One ASIN per line, or comma-separated. Free plan: max 20 ASINs.</div>
       </div>
       <div class="field">
         <label>Keywords</label>
         <textarea id="keywords" placeholder="bluetooth speaker&#10;wireless earbuds&#10;portable charger" rows="6" required></textarea>
-        <div class="hint">One keyword per line. Max 50 keywords.</div>
+        <div class="hint">One keyword per line. Free plan: max 50 keywords.</div>
       </div>
       <button type="submit" class="btn-submit" id="submitBtn">Create Tracker & Start Scanning</button>
     </form>
@@ -86,6 +99,48 @@ footer{text-align:center;padding:40px;color:#484f58;font-size:12px}
       <p>Rankings will start appearing in a few minutes.</p>
       <a id="trackerLink" href="#" target="_blank"></a><br>
       <span class="copy-btn" onclick="copyLink()">Copy Link</span>
+    </div>
+  </div>
+</div>
+
+<div class="pricing">
+  <h2>Plans</h2>
+  <div class="tiers">
+    <div class="tier-card">
+      <h3>Free</h3>
+      <div class="price">$0<span>/mo</span></div>
+      <ul>
+        <li>Up to 20 ASINs per tracker</li>
+        <li>Up to 50 keywords per tracker</li>
+        <li>Daily rank updates</li>
+        <li>Shareable link</li>
+        <li>US + UK marketplaces</li>
+      </ul>
+    </div>
+    <div class="tier-card popular">
+      <h3>Pro</h3>
+      <div class="price">$10<span>/mo</span></div>
+      <ul>
+        <li>Up to 100 ASINs per tracker</li>
+        <li>Up to 200 keywords per tracker</li>
+        <li>Daily rank updates</li>
+        <li>Shareable link</li>
+        <li>All marketplaces</li>
+        <li>Priority scanning</li>
+      </ul>
+    </div>
+    <div class="tier-card">
+      <h3>Agency</h3>
+      <div class="price">$29<span>/mo</span></div>
+      <ul>
+        <li>Up to 500 ASINs per tracker</li>
+        <li>Up to 500 keywords per tracker</li>
+        <li>Daily rank updates</li>
+        <li>Unlimited trackers</li>
+        <li>All marketplaces</li>
+        <li>Priority scanning</li>
+        <li>API access</li>
+      </ul>
     </div>
   </div>
 </div>

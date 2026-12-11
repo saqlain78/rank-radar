@@ -21,6 +21,7 @@ async function getDb() {
       marketplace TEXT NOT NULL DEFAULT 'amazon.com',
       asins TEXT NOT NULL,
       keywords TEXT NOT NULL,
+      tier TEXT NOT NULL DEFAULT 'free',
       created_at TEXT NOT NULL,
       last_scan TEXT,
       scan_status TEXT DEFAULT 'pending'
@@ -64,11 +65,17 @@ function oneRow(stmt) {
   return row;
 }
 
-async function createTracker(id, name, marketplace, asins, keywords) {
+const TIER_LIMITS = {
+  free:   { maxAsins: 20,  maxKeywords: 50 },
+  pro:    { maxAsins: 100, maxKeywords: 200 },
+  agency: { maxAsins: 500, maxKeywords: 500 },
+};
+
+async function createTracker(id, name, marketplace, asins, keywords, tier = "free") {
   const d = await getDb();
   d.run(
-    "INSERT INTO trackers (id, name, marketplace, asins, keywords, created_at) VALUES (?,?,?,?,?,?)",
-    [id, name, marketplace, JSON.stringify(asins), JSON.stringify(keywords), new Date().toISOString()]
+    "INSERT INTO trackers (id, name, marketplace, asins, keywords, tier, created_at) VALUES (?,?,?,?,?,?,?)",
+    [id, name, marketplace, JSON.stringify(asins), JSON.stringify(keywords), tier, new Date().toISOString()]
   );
   persist();
 }
@@ -160,5 +167,5 @@ async function getAllDates(trackerId, days = 30) {
 
 module.exports = {
   getDb, persist, createTracker, getTracker, getAllTrackers, updateTrackerScan, deleteTracker,
-  saveRanking, getLatestRankings, getKeywordHistory, getRankMatrix, getAllDates
+  saveRanking, getLatestRankings, getKeywordHistory, getRankMatrix, getAllDates, TIER_LIMITS
 };

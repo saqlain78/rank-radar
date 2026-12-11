@@ -21,10 +21,13 @@ app.get("/", (req, res) => {
 // Create new tracker
 app.post("/api/create", async (req, res) => {
   try {
-    const { name, marketplace, asins, keywords } = req.body;
+    const { name, marketplace, asins, keywords, tier } = req.body;
     if (!name || !asins || !keywords) {
       return res.status(400).json({ error: "Name, ASINs, and keywords are required" });
     }
+
+    const plan = tier || "free";
+    const limits = db.TIER_LIMITS[plan] || db.TIER_LIMITS.free;
 
     const asinList = (Array.isArray(asins) ? asins : asins.split(/[\n,]+/))
       .map(a => a.trim().toUpperCase()).filter(Boolean);
@@ -32,13 +35,13 @@ app.post("/api/create", async (req, res) => {
       .map(k => k.trim().toLowerCase()).filter(Boolean);
 
     if (!asinList.length) return res.status(400).json({ error: "At least 1 ASIN required" });
-    if (asinList.length > 10) return res.status(400).json({ error: "Max 10 ASINs per tracker" });
+    if (asinList.length > limits.maxAsins) return res.status(400).json({ error: `Max ${limits.maxAsins} ASINs on ${plan} plan` });
     if (!kwList.length) return res.status(400).json({ error: "At least 1 keyword required" });
-    if (kwList.length > 50) return res.status(400).json({ error: "Max 50 keywords per tracker" });
+    if (kwList.length > limits.maxKeywords) return res.status(400).json({ error: `Max ${limits.maxKeywords} keywords on ${plan} plan` });
 
     const id = uuidv4().slice(0, 8);
     const mp = marketplace || "amazon.com";
-    await db.createTracker(id, name, mp, asinList, kwList);
+    await db.createTracker(id, name, mp, asinList, kwList, plan);
 
     scanQueue.push(id);
     if (!scanning) processScanQueue();
@@ -161,8 +164,8 @@ async function processScanQueue() {
   scanning = false;
 }
 
-// Daily scan all trackers at 6 AM
-cron.schedule("0 6 * * *", async () => {
+// Daily scan at 2 AM PKT (21:00 UTC) - low traffic time
+cron.schedule("0 21 * * *", async () => {
   console.log("[CRON] Starting daily scan for all trackers...");
   const trackers = await db.getAllTrackers();
   for (const t of trackers) {
