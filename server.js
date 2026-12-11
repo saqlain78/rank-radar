@@ -134,6 +134,7 @@ async function scanTracker(trackerId) {
   await db.updateTrackerScan(trackerId, "scanning");
 
   const now = new Date().toISOString();
+  let scannedCount = 0;
   for (const kw of tracker.keywords) {
     console.log(`  > ${kw}`);
     try {
@@ -141,13 +142,14 @@ async function scanTracker(trackerId) {
       for (const [asin, data] of Object.entries(ranks)) {
         await db.saveRanking(trackerId, asin, kw, data.position, data.page, data.sponsored, now);
       }
+      scannedCount++;
     } catch (e) {
       console.log(`  [ERROR] ${kw}: ${e.message}`);
     }
   }
 
   await db.updateTrackerScan(trackerId, "done");
-  console.log(`[SCAN] ${tracker.name} complete`);
+  console.log(`[SCAN] ${tracker.name} complete (${scannedCount}/${tracker.keywords.length} keywords)`);
 }
 
 async function processScanQueue() {
@@ -172,6 +174,13 @@ cron.schedule("0 21 * * *", async () => {
     if (!scanQueue.includes(t.id)) scanQueue.push(t.id);
   }
   if (!scanning) processScanQueue();
+});
+
+process.on("uncaughtException", (err) => {
+  console.error("[UNCAUGHT]", err.message);
+});
+process.on("unhandledRejection", (err) => {
+  console.error("[UNHANDLED]", err?.message || err);
 });
 
 const PORT = process.env.PORT || 5555;
