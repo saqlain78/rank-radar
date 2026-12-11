@@ -21,6 +21,8 @@ async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
 
     try {
       await sleep(rand(4000, 8000));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
       const resp = await fetch(url, {
         headers: {
           "User-Agent": USER_AGENTS[rand(0, USER_AGENTS.length - 1)],
@@ -28,8 +30,9 @@ async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
           "Accept-Language": "en-US,en;q=0.9",
           "Accept-Encoding": "gzip, deflate, br",
         },
-        timeout: 15000,
+        signal: controller.signal,
       });
+      clearTimeout(timer);
 
       if (resp.status === 503) {
         console.log(`  [BLOCKED] 503 on page ${page} for '${keyword}'`);
