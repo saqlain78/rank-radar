@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "Rank Radar - Amazon Rank Tracker",
   "description": "Scan Amazon keyword rankings directly from your browser. Free, fast, accurate.",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "incognito": "spanning",
   "permissions": ["storage", "alarms", "tabs"],
   "host_permissions": [
     "https://www.amazon.com/*",

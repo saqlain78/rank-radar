@@ -1,7 +1,7 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
 
-let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {} };
+let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
 let tabKeywordMap = {};
 let scanQueue = [];
 
@@ -67,13 +67,41 @@ async function startScan(msg, onFinish) {
   const { trackerId, keywords, asins, marketplace } = msg;
   console.log("[RR] Scanning:", trackerId, keywords.length, "keywords");
 
-  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {} };
+  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
   tabKeywordMap = {};
   pendingTab = null;
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  scanNextPage();
+  // Create incognito window, then minimize - invisible to user
+  chrome.windows.create({
+    url: "about:blank",
+    incognito: true,
+    focused: false,
+  }, (win) => {
+    if (chrome.runtime.lastError) {
+      console.log("[RR] Incognito failed, trying normal window:", chrome.runtime.lastError.message);
+      // Fallback: normal window
+      chrome.windows.create({ url: "about:blank", focused: false }, (win2) => {
+        if (chrome.runtime.lastError || !win2) {
+          console.log("[RR] All window creation failed, using current window");
+          scanNextPage();
+          return;
+        }
+        scanState.windowId = win2.id;
+        chrome.windows.update(win2.id, { state: "minimized" }, () => {
+          console.log("[RR] Normal window minimized:", win2.id);
+          scanNextPage();
+        });
+      });
+      return;
+    }
+    scanState.windowId = win.id;
+    chrome.windows.update(win.id, { state: "minimized" }, () => {
+      console.log("[RR] Incognito window minimized:", win.id);
+      scanNextPage();
+    });
+  });
 }
 
 function scanNextPage() {
@@ -98,23 +126,40 @@ function scanNextPage() {
   const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
   console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
-  chrome.tabs.create({ url, active: false }, (tab) => {
+  const opts = { url, active: false };
+  if (scanState.windowId) opts.windowId = scanState.windowId;
+
+  chrome.tabs.create(opts, (tab) => {
     if (chrome.runtime.lastError) {
-      console.error("[RR] Tab error:", chrome.runtime.lastError.message);
+      const errMsg = chrome.runtime.lastError.message;
+      console.error("[RR] Tab error:", errMsg);
+      // If window gone, clear it and retry in current window
+      if (errMsg.includes("No window")) {
+        scanState.windowId = null;
+        chrome.tabs.create({ url, active: false }, (tab2) => {
+          if (chrome.runtime.lastError) { advanceScan(); return; }
+          setupTabWatcher(tab2, keyword, page);
+        });
+        return;
+      }
       advanceScan();
       return;
     }
-    tabKeywordMap[tab.id] = keyword;
-    pendingTab = tab.id;
-    setTimeout(() => {
-      if (pendingTab === tab.id && scanState.active) {
-        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
-        delete tabKeywordMap[tab.id];
-        chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
-        advanceScan();
-      }
-    }, 20000);
+    setupTabWatcher(tab, keyword, page);
   });
+}
+
+function setupTabWatcher(tab, keyword, page) {
+  tabKeywordMap[tab.id] = keyword;
+  pendingTab = tab.id;
+  setTimeout(() => {
+    if (pendingTab === tab.id && scanState.active) {
+      console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+      delete tabKeywordMap[tab.id];
+      chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
+      advanceScan();
+    }
+  }, 20000);
 }
 
 let advancing = false;
@@ -127,7 +172,7 @@ function advanceScan() {
     scanState.currentKeyword++;
     scanState.currentPage = 1;
   }
-  const delay = 1000 + Math.random() * 1500;
+  const delay = 800 + Math.random() * 1200;
   setTimeout(() => { advancing = false; scanNextPage(); }, delay);
 }
 
@@ -151,6 +196,11 @@ function handleAmazonResults(results, page, tabId) {
 }
 
 async function finishScan() {
+  if (scanState.windowId) {
+    chrome.windows.remove(scanState.windowId, () => chrome.runtime.lastError);
+    scanState.windowId = null;
+  }
+
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
   console.log("[RR] Done:", scanState.trackerId, kwCount, "keywords,", totalResults, "total results");
