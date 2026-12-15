@@ -2,6 +2,7 @@ const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
 
 let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+let tabKeywordMap = {}; // tabId -> keyword mapping
 let scanQueue = [];
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
@@ -38,8 +39,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     startScan(msg);
   }
   if (msg.type === "GET_STATUS") {
-    const totalSteps = scanState.keywords.length * MAX_PAGES;
-    const currentStep = scanState.currentKeyword * MAX_PAGES + (scanState.currentPage - 1);
     sendResponse({
       active: scanState.active,
       trackerId: scanState.trackerId,
@@ -47,8 +46,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       total: scanState.keywords.length,
       keyword: scanState.keywords[scanState.currentKeyword] || "",
       page: scanState.currentPage,
-      totalSteps,
-      currentStep,
+      totalSteps: scanState.keywords.length * MAX_PAGES,
+      currentStep: scanState.currentKeyword * MAX_PAGES + (scanState.currentPage - 1),
       queueRemaining: scanQueue.length,
     });
   }
@@ -60,55 +59,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 let onFinishCallback = null;
+let pendingTab = null;
 
 async function startScan(msg, onFinish) {
   if (scanState.active) return;
   onFinishCallback = onFinish || null;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log("[RR] Scanning:", trackerId, keywords.length, "keywords in hidden window");
+  console.log("[RR] Scanning:", trackerId, keywords.length, "keywords");
 
   scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+  tabKeywordMap = {};
+  pendingTab = null;
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Create a minimized window - invisible to user
-  chrome.windows.create({
-    url: "about:blank",
-    state: "minimized",
-    focused: false,
-    width: 400,
-    height: 300,
-  }, (win) => {
+  // Create minimized window
+  chrome.windows.create({ url: "about:blank", state: "minimized", focused: false }, (win) => {
     if (chrome.runtime.lastError) {
-      console.error("[RR] Window error:", chrome.runtime.lastError.message);
-      // Fallback: scan in current window with inactive tabs
       scanState.windowId = null;
-      scanNextPage();
-      return;
-    }
-    scanState.windowId = win.id;
-    // Remove the about:blank tab
-    if (win.tabs && win.tabs[0]) {
-      chrome.tabs.remove(win.tabs[0].id, () => {});
+    } else {
+      scanState.windowId = win.id;
+      if (win.tabs && win.tabs[0]) chrome.tabs.remove(win.tabs[0].id, () => {});
     }
     scanNextPage();
   });
 }
 
 function scanNextPage() {
-  if (scanState.currentKeyword >= scanState.keywords.length) {
-    finishScan();
-    return;
-  }
+  if (!scanState.active) return;
+  if (scanState.currentKeyword >= scanState.keywords.length) { finishScan(); return; }
 
   const keyword = scanState.keywords[scanState.currentKeyword];
+  const page = scanState.currentPage;
 
   // Skip remaining pages if all ASINs found
-  if (scanState.currentPage > 1) {
+  if (page > 1) {
     const found = scanState.results[keyword] || [];
-    const upperAsins = scanState.asins.map(a => a.toUpperCase());
-    if (upperAsins.every(a => found.some(r => r.asin === a))) {
-      console.log(`[RR] All ASINs found for "${keyword}" - skip remaining pages`);
+    const upper = scanState.asins.map(a => a.toUpperCase());
+    if (upper.every(a => found.some(r => r.asin === a))) {
+      console.log(`[RR] All ASINs found for "${keyword}" - skipping`);
       scanState.currentKeyword++;
       scanState.currentPage = 1;
       setTimeout(scanNextPage, 300);
@@ -116,8 +105,8 @@ function scanNextPage() {
     }
   }
 
-  const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${scanState.currentPage}`;
-  console.log(`[RR] "${keyword}" pg ${scanState.currentPage}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
+  const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
+  console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
   const opts = { url, active: false };
   if (scanState.windowId) opts.windowId = scanState.windowId;
@@ -125,52 +114,70 @@ function scanNextPage() {
   chrome.tabs.create(opts, (tab) => {
     if (chrome.runtime.lastError) {
       console.error("[RR] Tab error:", chrome.runtime.lastError.message);
-      moveToNextPage();
+      advanceScan();
       return;
     }
-    scanState._tabId = tab.id;
+    // Map this tab to its keyword so results go to right keyword
+    tabKeywordMap[tab.id] = keyword;
+    pendingTab = tab.id;
+
+    // Timeout: if no results in 20s, move on
     setTimeout(() => {
-      if (scanState._tabId === tab.id && scanState.active) {
-        console.log(`[RR] Timeout: "${keyword}" pg ${scanState.currentPage}`);
+      if (pendingTab === tab.id && scanState.active) {
+        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+        delete tabKeywordMap[tab.id];
         try { chrome.tabs.remove(tab.id); } catch (e) {}
-        moveToNextPage();
+        advanceScan();
       }
-    }, 15000);
+    }, 20000);
   });
 }
 
-function moveToNextPage() {
+function advanceScan() {
   if (scanState.currentPage < MAX_PAGES) {
     scanState.currentPage++;
   } else {
     scanState.currentKeyword++;
     scanState.currentPage = 1;
   }
-  const delay = 800 + Math.random() * 1200;
+  const delay = 1000 + Math.random() * 1500;
   setTimeout(scanNextPage, delay);
 }
 
 function handleAmazonResults(results, page, tabId) {
-  const keyword = scanState.keywords[scanState.currentKeyword];
-  if (!keyword) return;
+  // Use tabKeywordMap to get the correct keyword for this tab
+  const keyword = tabKeywordMap[tabId];
+  if (!keyword) {
+    console.log("[RR] Results from unknown tab", tabId, "- ignoring");
+    try { chrome.tabs.remove(tabId); } catch (e) {}
+    return;
+  }
 
   if (!scanState.results[keyword]) scanState.results[keyword] = [];
   scanState.results[keyword] = scanState.results[keyword].concat(results);
 
   console.log(`[RR] ${results.length} results for "${keyword}" pg ${page} (total: ${scanState.results[keyword].length})`);
-  scanState._tabId = null;
+
+  delete tabKeywordMap[tabId];
+  pendingTab = null;
   try { chrome.tabs.remove(tabId); } catch (e) {}
-  moveToNextPage();
+  advanceScan();
 }
 
 async function finishScan() {
-  // Close hidden window
   if (scanState.windowId) {
     try { chrome.windows.remove(scanState.windowId); } catch (e) {}
     scanState.windowId = null;
   }
 
-  console.log("[RR] Done:", scanState.trackerId, Object.keys(scanState.results).length, "keywords");
+  const kwCount = Object.keys(scanState.results).length;
+  const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
+  console.log("[RR] Done:", scanState.trackerId, kwCount, "keywords,", totalResults, "total results");
+
+  if (totalResults === 0) {
+    console.error("[RR] WARNING: 0 results collected! Content script may not be running.");
+  }
+
   const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -179,11 +186,11 @@ async function finishScan() {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const text = await resp.text();
-      try { console.log("[RR] Submitted:", JSON.parse(text)); } catch (e) { console.log("[RR] Response (non-JSON):", text.substring(0, 100)); }
+      try { console.log("[RR] Submitted:", JSON.parse(text)); } catch (e) { console.log("[RR] Response:", text.substring(0, 200)); }
       if (resp.ok) break;
       if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
     } catch (e) {
-      console.error("[RR] Submit error (attempt " + attempt + "):", e.message);
+      console.error("[RR] Submit attempt " + attempt + ":", e.message);
       if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
     }
   }
