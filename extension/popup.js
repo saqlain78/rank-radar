@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const API = "https://rank-radar.onrender.com";
+const MAX_PAGES = 3;
 
 let trackers = [];
 
@@ -122,7 +123,9 @@ async function addTracker() {
   $("btnAdd").textContent = "Connecting...";
   $("addError").style.display = "none";
 
-  const body = JSON.stringify({ name: `${name} - ${asins[0]}`, marketplace, asins: asins.join(","), keywords: keywords.join("\n") });
+  // Don't double-append ASIN if name already contains it
+  const trackerName = name.toUpperCase().includes(asins[0]) ? name : `${name} - ${asins[0]}`;
+  const body = JSON.stringify({ name: trackerName, marketplace, asins: asins.join(","), keywords: keywords.join("\n") });
   let resp;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -154,7 +157,7 @@ async function addTracker() {
   const data = await resp.json();
 
   trackers.push({
-    name: `${name} - ${asins[0]}`,
+    name: trackerName,
     trackerId: data.id,
     asins,
     keywords,
@@ -222,7 +225,7 @@ function pollTrackerStatus(idx) {
     }
 
     const pct = status.totalSteps ? Math.round((status.currentStep / status.totalSteps) * 100) : 0;
-    if (statusEl) statusEl.textContent = `Scanning... ${status.currentStep}/${status.totalSteps} keywords (${pct}%)`;
+    if (statusEl) statusEl.textContent = `"${status.keyword}" pg ${status.page}/${MAX_PAGES} (${status.current + 1}/${status.total} kws)`;
     if (barEl) barEl.style.width = pct + "%";
 
     setTimeout(() => pollTrackerStatus(idx), 1500);

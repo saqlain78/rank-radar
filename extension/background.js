@@ -1,8 +1,7 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
-const PARALLEL = 3; // scan 3 keywords at once
 
-let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", completed: 0, results: {} };
+let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
 let scanQueue = [];
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
@@ -39,19 +38,22 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     startScan(msg);
   }
   if (msg.type === "GET_STATUS") {
+    const totalSteps = scanState.keywords.length * MAX_PAGES;
+    const currentStep = scanState.currentKeyword * MAX_PAGES + (scanState.currentPage - 1);
     sendResponse({
       active: scanState.active,
       trackerId: scanState.trackerId,
-      current: scanState.completed,
+      current: scanState.currentKeyword,
       total: scanState.keywords.length,
-      keyword: "",
-      page: 0,
-      totalSteps: scanState.keywords.length,
-      currentStep: scanState.completed,
+      keyword: scanState.keywords[scanState.currentKeyword] || "",
+      page: scanState.currentPage,
+      totalSteps,
+      currentStep,
       queueRemaining: scanQueue.length,
     });
   }
   if (msg.type === "AMAZON_RESULTS") {
+    handleAmazonResults(msg.results, msg.page, sender.tab.id);
     sendResponse({ ok: true });
   }
   return false;
@@ -63,118 +65,111 @@ async function startScan(msg, onFinish) {
   if (scanState.active) return;
   onFinishCallback = onFinish || null;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log("[RR] Scanning:", trackerId, keywords.length, "keywords (background fetch, no tabs)");
+  console.log("[RR] Scanning:", trackerId, keywords.length, "keywords in hidden window");
 
-  scanState = { active: true, trackerId, keywords, asins, marketplace, completed: 0, results: {} };
+  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Process keywords in parallel batches
-  const queue = [...keywords];
-  const workers = [];
-  for (let i = 0; i < PARALLEL; i++) {
-    workers.push(processQueue(queue, asins, marketplace));
-  }
-  await Promise.all(workers);
-
-  await finishScan();
+  // Create a minimized window - invisible to user
+  chrome.windows.create({
+    url: "about:blank",
+    state: "minimized",
+    focused: false,
+    width: 400,
+    height: 300,
+  }, (win) => {
+    if (chrome.runtime.lastError) {
+      console.error("[RR] Window error:", chrome.runtime.lastError.message);
+      // Fallback: scan in current window with inactive tabs
+      scanState.windowId = null;
+      scanNextPage();
+      return;
+    }
+    scanState.windowId = win.id;
+    // Remove the about:blank tab
+    if (win.tabs && win.tabs[0]) {
+      chrome.tabs.remove(win.tabs[0].id, () => {});
+    }
+    scanNextPage();
+  });
 }
 
-async function processQueue(queue, asins, marketplace) {
-  while (queue.length > 0) {
-    const keyword = queue.shift();
-    if (!keyword) break;
-    await scanKeyword(keyword, asins, marketplace);
-    scanState.completed++;
+function scanNextPage() {
+  if (scanState.currentKeyword >= scanState.keywords.length) {
+    finishScan();
+    return;
   }
-}
 
-async function scanKeyword(keyword, asins, marketplace) {
-  const allResults = [];
-  const upperAsins = asins.map(a => a.toUpperCase());
+  const keyword = scanState.keywords[scanState.currentKeyword];
 
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    try {
-      const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
-      const resp = await fetch(url, {
-        headers: {
-          "Accept": "text/html,application/xhtml+xml",
-          "Accept-Language": "en-US,en;q=0.9",
-        },
-      });
-
-      if (!resp.ok) {
-        console.log(`[RR] "${keyword}" pg ${page}: HTTP ${resp.status}`);
-        break;
-      }
-
-      const html = await resp.text();
-      const pageResults = parseSearchResults(html, page);
-      allResults.push(...pageResults);
-
-      console.log(`[RR] "${keyword}" pg ${page}: ${pageResults.length} results`);
-
-      // Skip remaining pages if all ASINs found
-      if (upperAsins.every(a => allResults.some(r => r.asin === a))) {
-        console.log(`[RR] All ASINs found for "${keyword}" - skipping`);
-        break;
-      }
-
-      // Small delay between pages
-      if (page < MAX_PAGES) await sleep(500 + Math.random() * 500);
-    } catch (e) {
-      console.error(`[RR] "${keyword}" pg ${page} error:`, e.message);
-      break;
+  // Skip remaining pages if all ASINs found
+  if (scanState.currentPage > 1) {
+    const found = scanState.results[keyword] || [];
+    const upperAsins = scanState.asins.map(a => a.toUpperCase());
+    if (upperAsins.every(a => found.some(r => r.asin === a))) {
+      console.log(`[RR] All ASINs found for "${keyword}" - skip remaining pages`);
+      scanState.currentKeyword++;
+      scanState.currentPage = 1;
+      setTimeout(scanNextPage, 300);
+      return;
     }
   }
 
-  scanState.results[keyword] = allResults;
+  const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${scanState.currentPage}`;
+  console.log(`[RR] "${keyword}" pg ${scanState.currentPage}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
-  // Small delay between keywords to avoid rate limiting
-  await sleep(300 + Math.random() * 400);
-}
+  const opts = { url, active: false };
+  if (scanState.windowId) opts.windowId = scanState.windowId;
 
-function parseSearchResults(html, page) {
-  const results = [];
-  const perPage = 48;
-  let position = 0;
-
-  // Match data-asin attributes from search result divs
-  const regex = /data-component-type="s-search-result"[^>]*data-asin="([A-Z0-9]+)"/g;
-  // Also try the reverse order
-  const regex2 = /data-asin="([A-Z0-9]+)"[^>]*data-component-type="s-search-result"/g;
-
-  const found = new Set();
-  let match;
-
-  while ((match = regex.exec(html)) !== null) {
-    const asin = match[1];
-    if (asin && !found.has(asin)) {
-      found.add(asin);
-      position++;
-      const sponsored = html.substring(Math.max(0, match.index - 500), match.index + 2000).includes("Sponsored");
-      results.push({ asin, position: (page - 1) * perPage + position, page, sponsored });
+  chrome.tabs.create(opts, (tab) => {
+    if (chrome.runtime.lastError) {
+      console.error("[RR] Tab error:", chrome.runtime.lastError.message);
+      moveToNextPage();
+      return;
     }
-  }
-
-  // If first regex found nothing, try the other order
-  if (results.length === 0) {
-    while ((match = regex2.exec(html)) !== null) {
-      const asin = match[1];
-      if (asin && !found.has(asin)) {
-        found.add(asin);
-        position++;
-        const sponsored = html.substring(Math.max(0, match.index - 500), match.index + 2000).includes("Sponsored");
-        results.push({ asin, position: (page - 1) * perPage + position, page, sponsored });
+    scanState._tabId = tab.id;
+    setTimeout(() => {
+      if (scanState._tabId === tab.id && scanState.active) {
+        console.log(`[RR] Timeout: "${keyword}" pg ${scanState.currentPage}`);
+        try { chrome.tabs.remove(tab.id); } catch (e) {}
+        moveToNextPage();
       }
-    }
-  }
-
-  return results;
+    }, 15000);
+  });
 }
 
-function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function moveToNextPage() {
+  if (scanState.currentPage < MAX_PAGES) {
+    scanState.currentPage++;
+  } else {
+    scanState.currentKeyword++;
+    scanState.currentPage = 1;
+  }
+  const delay = 800 + Math.random() * 1200;
+  setTimeout(scanNextPage, delay);
+}
+
+function handleAmazonResults(results, page, tabId) {
+  const keyword = scanState.keywords[scanState.currentKeyword];
+  if (!keyword) return;
+
+  if (!scanState.results[keyword]) scanState.results[keyword] = [];
+  scanState.results[keyword] = scanState.results[keyword].concat(results);
+
+  console.log(`[RR] ${results.length} results for "${keyword}" pg ${page} (total: ${scanState.results[keyword].length})`);
+  scanState._tabId = null;
+  try { chrome.tabs.remove(tabId); } catch (e) {}
+  moveToNextPage();
+}
 
 async function finishScan() {
+  // Close hidden window
+  if (scanState.windowId) {
+    try { chrome.windows.remove(scanState.windowId); } catch (e) {}
+    scanState.windowId = null;
+  }
+
   console.log("[RR] Done:", scanState.trackerId, Object.keys(scanState.results).length, "keywords");
   const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
