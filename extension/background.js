@@ -5,7 +5,7 @@ let scanState = { active: false, trackerId: null, keywords: [], asins: [], marke
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "START_SCAN") {
     sendResponse({ ok: true });
-    startScan(msg.trackerId);
+    startScan(msg);
   }
   if (msg.type === "GET_STATUS") {
     sendResponse({
@@ -23,35 +23,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return false;
 });
 
-async function startScan(trackerId) {
+async function startScan(msg) {
   if (scanState.active) return;
 
-  console.log("[RR] Fetching tracker:", trackerId);
+  const { trackerId, keywords, asins, marketplace } = msg;
+  console.log("[RR] Starting scan for", trackerId, "Keywords:", keywords.length, "ASINs:", asins.length);
+
+  scanState = {
+    active: true,
+    trackerId,
+    keywords,
+    asins,
+    marketplace,
+    currentIndex: 0,
+    results: {},
+  };
+
   try {
-    const resp = await fetch(`${API_BASE}/api/tracker/${trackerId}`);
-    if (!resp.ok) {
-      console.error("[RR] Tracker not found:", resp.status);
-      return;
-    }
-    const tracker = await resp.json();
-    console.log("[RR] Tracker loaded:", tracker.name, "Keywords:", tracker.keywords);
-
-    scanState = {
-      active: true,
-      trackerId,
-      keywords: tracker.keywords,
-      asins: tracker.asins,
-      marketplace: tracker.marketplace,
-      currentIndex: 0,
-      results: {},
-    };
-
     await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" });
-    console.log("[RR] Scan started, opening first keyword tab...");
-    scanNextKeyword();
   } catch (e) {
-    console.error("[RR] startScan error:", e);
+    console.log("[RR] scan-start call failed (non-critical):", e.message);
   }
+  console.log("[RR] Scan started, opening first keyword tab...");
+  scanNextKeyword();
 }
 
 function scanNextKeyword() {

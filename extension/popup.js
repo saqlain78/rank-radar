@@ -73,8 +73,15 @@ async function startScan() {
 
     $("statusText").textContent = "Starting scan...";
 
-    // Tell background to scan
-    chrome.runtime.sendMessage({ type: "START_SCAN", trackerId }, () => {
+    // Tell background to scan with all data
+    chrome.runtime.sendMessage({
+      type: "START_SCAN",
+      trackerId,
+      keywords,
+      asins,
+      marketplace,
+      name
+    }, () => {
       if (chrome.runtime.lastError) {
         showError("Extension error: " + chrome.runtime.lastError.message);
         return;
