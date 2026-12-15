@@ -2,7 +2,6 @@ const $ = (id) => document.getElementById(id);
 const API = "https://rank-radar.onrender.com";
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Load saved data
   chrome.storage.local.get(["asins", "keywords", "marketplace", "name", "lastTrackerId"], (data) => {
     if (data.asins) $("asins").value = data.asins;
     if (data.keywords) $("keywords").value = data.keywords;
@@ -13,23 +12,30 @@ document.addEventListener("DOMContentLoaded", () => {
       $("dashUrl").href = `${API}/track/${data.lastTrackerId}`;
     }
   });
-  $("scanBtn").addEventListener("click", startScan);
+
+  const btn = $("scanBtn");
+  if (btn) {
+    btn.addEventListener("click", () => {
+      startScan().catch(e => showError("Error: " + e.message));
+    });
+  }
 });
 
 async function startScan() {
+  $("scanBtn").textContent = "Starting...";
   const asinsRaw = $("asins").value.trim();
   const keywordsRaw = $("keywords").value.trim();
   const marketplace = $("marketplace").value;
   const name = $("name").value.trim() || "My Tracker";
 
-  if (!asinsRaw) return showError("Enter at least one ASIN");
-  if (!keywordsRaw) return showError("Enter at least one keyword");
+  if (!asinsRaw) { showError("Enter at least one ASIN"); return; }
+  if (!keywordsRaw) { showError("Enter at least one keyword"); return; }
 
   const asins = asinsRaw.split(/[\n,]+/).map(a => a.trim()).filter(Boolean);
   const keywords = keywordsRaw.split(/[\n]+/).map(k => k.trim()).filter(Boolean);
 
-  if (asins.length === 0) return showError("Enter valid ASINs");
-  if (keywords.length === 0) return showError("Enter valid keywords");
+  if (asins.length === 0) { showError("Enter valid ASINs"); return; }
+  if (keywords.length === 0) { showError("Enter valid keywords"); return; }
 
   // Save for next time
   chrome.storage.local.set({ asins: asinsRaw, keywords: keywordsRaw, marketplace, name });
@@ -55,7 +61,7 @@ async function startScan() {
 
     if (!resp.ok) {
       const err = await resp.json();
-      return showError(err.error || "Failed to create tracker");
+      showError(err.error || "Failed to create tracker"); return;
     }
 
     const data = await resp.json();
