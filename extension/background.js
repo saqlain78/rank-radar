@@ -55,7 +55,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     handleAmazonResults(msg.results, msg.page, sender.tab.id);
     sendResponse({ ok: true });
   }
-  return false;
+  return true;
 });
 
 let onFinishCallback = null;
@@ -152,6 +152,7 @@ function scanNextPage() {
     });
   }
   createTab();
+}
 
 let advancing = false;
 function advanceScan() {
