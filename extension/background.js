@@ -1,8 +1,8 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
 
-let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
-let tabKeywordMap = {}; // tabId -> keyword mapping
+let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {} };
+let tabKeywordMap = {};
 let scanQueue = [];
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
@@ -67,35 +67,13 @@ async function startScan(msg, onFinish) {
   const { trackerId, keywords, asins, marketplace } = msg;
   console.log("[RR] Scanning:", trackerId, keywords.length, "keywords");
 
-  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {} };
   tabKeywordMap = {};
   pendingTab = null;
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  createHiddenWindow(scanNextPage);
-}
-
-function createHiddenWindow(callback) {
-  chrome.windows.create({
-    url: "about:blank",
-    type: "normal",
-    width: 400,
-    height: 300,
-    focused: false,
-  }, (win) => {
-    if (chrome.runtime.lastError) {
-      console.log("[RR] Window fallback:", chrome.runtime.lastError.message);
-      scanState.windowId = null;
-      callback();
-      return;
-    }
-    scanState.windowId = win.id;
-    chrome.windows.update(win.id, { state: "minimized" }, () => {
-      console.log("[RR] Hidden window created & minimized:", win.id);
-      callback();
-    });
-  });
+  scanNextPage();
 }
 
 function scanNextPage() {
@@ -105,7 +83,6 @@ function scanNextPage() {
   const keyword = scanState.keywords[scanState.currentKeyword];
   const page = scanState.currentPage;
 
-  // Skip remaining pages if all ASINs found
   if (page > 1) {
     const found = scanState.results[keyword] || [];
     const upper = scanState.asins.map(a => a.toUpperCase());
@@ -121,35 +98,23 @@ function scanNextPage() {
   const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
   console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
-  function createTab() {
-    const opts = { url, active: false };
-    if (scanState.windowId) opts.windowId = scanState.windowId;
-    chrome.tabs.create(opts, (tab) => {
-      if (chrome.runtime.lastError) {
-        const msg = chrome.runtime.lastError.message;
-        if (msg.includes("No window") && scanState.windowId) {
-          console.log("[RR] Window gone, creating new one");
-          scanState.windowId = null;
-          createHiddenWindow(() => { createTab(); });
-          return;
-        }
-        console.error("[RR] Tab error:", msg);
+  chrome.tabs.create({ url, active: false }, (tab) => {
+    if (chrome.runtime.lastError) {
+      console.error("[RR] Tab error:", chrome.runtime.lastError.message);
+      advanceScan();
+      return;
+    }
+    tabKeywordMap[tab.id] = keyword;
+    pendingTab = tab.id;
+    setTimeout(() => {
+      if (pendingTab === tab.id && scanState.active) {
+        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+        delete tabKeywordMap[tab.id];
+        chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
         advanceScan();
-        return;
       }
-      tabKeywordMap[tab.id] = keyword;
-      pendingTab = tab.id;
-      setTimeout(() => {
-        if (pendingTab === tab.id && scanState.active) {
-          console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
-          delete tabKeywordMap[tab.id];
-          try { chrome.tabs.remove(tab.id); } catch (e) {}
-          advanceScan();
-        }
-      }, 20000);
-    });
-  }
-  createTab();
+    }, 20000);
+  });
 }
 
 let advancing = false;
@@ -167,11 +132,10 @@ function advanceScan() {
 }
 
 function handleAmazonResults(results, page, tabId) {
-  // Use tabKeywordMap to get the correct keyword for this tab
   const keyword = tabKeywordMap[tabId];
   if (!keyword) {
     console.log("[RR] Results from unknown tab", tabId, "- ignoring");
-    try { chrome.tabs.remove(tabId); } catch (e) {}
+    chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
     return;
   }
 
@@ -182,16 +146,11 @@ function handleAmazonResults(results, page, tabId) {
 
   delete tabKeywordMap[tabId];
   pendingTab = null;
-  try { chrome.tabs.remove(tabId); } catch (e) {}
+  chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
   advanceScan();
 }
 
 async function finishScan() {
-  if (scanState.windowId) {
-    try { chrome.windows.remove(scanState.windowId); } catch (e) {}
-    scanState.windowId = null;
-  }
-
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
   console.log("[RR] Done:", scanState.trackerId, kwCount, "keywords,", totalResults, "total results");
