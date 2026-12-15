@@ -73,7 +73,10 @@ async function startScan(msg, onFinish) {
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Create window then immediately minimize it
+  createHiddenWindow(scanNextPage);
+}
+
+function createHiddenWindow(callback) {
   chrome.windows.create({
     url: "about:blank",
     type: "normal",
@@ -84,16 +87,14 @@ async function startScan(msg, onFinish) {
     if (chrome.runtime.lastError) {
       console.log("[RR] Window fallback:", chrome.runtime.lastError.message);
       scanState.windowId = null;
-      scanNextPage();
+      callback();
       return;
     }
     scanState.windowId = win.id;
-    // Minimize immediately so user doesn't see it
     chrome.windows.update(win.id, { state: "minimized" }, () => {
       console.log("[RR] Hidden window created & minimized:", win.id);
-      // Remove blank tab
       if (win.tabs && win.tabs[0]) chrome.tabs.remove(win.tabs[0].id, () => {});
-      scanNextPage();
+      callback();
     });
   });
 }
@@ -122,29 +123,35 @@ function scanNextPage() {
   console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
   const opts = { url, active: false };
-  if (scanState.windowId) opts.windowId = scanState.windowId;
 
-  chrome.tabs.create(opts, (tab) => {
-    if (chrome.runtime.lastError) {
-      console.error("[RR] Tab error:", chrome.runtime.lastError.message);
-      advanceScan();
-      return;
-    }
-    // Map this tab to its keyword so results go to right keyword
-    tabKeywordMap[tab.id] = keyword;
-    pendingTab = tab.id;
-
-    // Timeout: if no results in 20s, move on
-    setTimeout(() => {
-      if (pendingTab === tab.id && scanState.active) {
-        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
-        delete tabKeywordMap[tab.id];
-        try { chrome.tabs.remove(tab.id); } catch (e) {}
+  function createTab() {
+    if (scanState.windowId) opts.windowId = scanState.windowId;
+    chrome.tabs.create(opts, (tab) => {
+      if (chrome.runtime.lastError) {
+        const msg = chrome.runtime.lastError.message;
+        if (msg.includes("No window") && scanState.windowId) {
+          console.log("[RR] Window gone, creating new one");
+          scanState.windowId = null;
+          createHiddenWindow(() => { createTab(); });
+          return;
+        }
+        console.error("[RR] Tab error:", msg);
         advanceScan();
+        return;
       }
-    }, 20000);
-  });
-}
+      tabKeywordMap[tab.id] = keyword;
+      pendingTab = tab.id;
+      setTimeout(() => {
+        if (pendingTab === tab.id && scanState.active) {
+          console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+          delete tabKeywordMap[tab.id];
+          try { chrome.tabs.remove(tab.id); } catch (e) {}
+          advanceScan();
+        }
+      }, 20000);
+    });
+  }
+  createTab();
 
 let advancing = false;
 function advanceScan() {
