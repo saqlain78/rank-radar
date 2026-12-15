@@ -21,9 +21,13 @@
     });
   });
 
-  chrome.runtime.sendMessage({
-    type: "AMAZON_RESULTS",
-    results,
-    page,
-  });
+  try {
+    if (chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage({
+        type: "AMAZON_RESULTS",
+        results,
+        page,
+      });
+    }
+  } catch (e) {}
 })();
