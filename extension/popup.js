@@ -119,14 +119,32 @@ async function addTracker() {
   const keywords = keywordsRaw.split(/[\n]+/).map(k => k.trim()).filter(Boolean);
 
   $("btnAdd").disabled = true;
-  $("btnAdd").textContent = "Creating...";
+  $("btnAdd").textContent = "Connecting...";
   $("addError").style.display = "none";
 
-  const resp = await fetch(`${API}/api/create`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name: `${name} - ${asins[0]}`, marketplace, asins: asins.join(","), keywords: keywords.join("\n") }),
-  });
+  const body = JSON.stringify({ name: `${name} - ${asins[0]}`, marketplace, asins: asins.join(","), keywords: keywords.join("\n") });
+  let resp;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      $("btnAdd").textContent = attempt === 1 ? "Connecting..." : `Retrying (${attempt}/3)...`;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
+      resp = await fetch(`${API}/api/create`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      break;
+    } catch (e) {
+      if (attempt === 3) {
+        showAddError("Server is waking up. Wait 30 sec and try again.");
+        return;
+      }
+      await new Promise(r => setTimeout(r, 5000));
+    }
+  }
 
   if (!resp.ok) {
     const err = await resp.json();
