@@ -122,9 +122,8 @@ function scanNextPage() {
   const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
   console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
-  const opts = { url, active: false };
-
   function createTab() {
+    const opts = { url, active: false };
     if (scanState.windowId) opts.windowId = scanState.windowId;
     chrome.tabs.create(opts, (tab) => {
       if (chrome.runtime.lastError) {
