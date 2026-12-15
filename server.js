@@ -16,6 +16,13 @@ const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use("/static", express.static(path.join(__dirname, "static")));
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Headers", "Content-Type");
+  res.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  next();
+});
 
 let scanQueue = [];
 let scanning = false;
@@ -129,6 +136,51 @@ app.get("/api/scan-status/:id", async (req, res) => {
       last_scan: tracker.last_scan,
       queued: scanQueue.includes(req.params.id),
     });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Extension: mark scan started
+app.post("/api/scan-start/:id", async (req, res) => {
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+    await db.updateTrackerScan(req.params.id, "scanning");
+    res.json({ status: "scanning" });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Extension: submit scan results from client browser
+app.post("/api/submit-scan/:id", async (req, res) => {
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+
+    const { results, asins, scannedAt } = req.body;
+    const now = scannedAt || new Date().toISOString();
+    let saved = 0;
+
+    for (const [keyword, searchResults] of Object.entries(results || {})) {
+      for (const targetAsin of (asins || tracker.asins)) {
+        const key = targetAsin.toUpperCase();
+        const match = searchResults.find((r) => r.asin === key);
+        await db.saveRanking(
+          req.params.id, key, keyword,
+          match ? match.position : null,
+          match ? match.page : null,
+          match ? match.sponsored : false,
+          now
+        );
+        saved++;
+      }
+    }
+
+    await db.updateTrackerScan(req.params.id, "done");
+    console.log(`[EXT SCAN] ${tracker.name}: ${saved} rankings saved`);
+    res.json({ status: "done", saved });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

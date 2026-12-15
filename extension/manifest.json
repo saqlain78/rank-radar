@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Rank Radar - Amazon Rank Tracker",
+  "description": "Scan Amazon keyword rankings directly from your browser. Free, fast, accurate.",
+  "version": "1.0.0",
+  "permissions": ["activeTab", "tabs", "storage"],
+  "host_permissions": [
+    "https://www.amazon.com/*",
+    "https://www.amazon.co.uk/*",
+    "https://rank-radar.onrender.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.amazon.com/s*", "https://www.amazon.co.uk/s*"],
+      "js": ["amazon-scanner.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
