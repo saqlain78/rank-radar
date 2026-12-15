@@ -1,16 +1,14 @@
 const API_BASE = "https://rank-radar.onrender.com";
-const MAX_PAGES = 5;
+const MAX_PAGES = 3;
 
 let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {} };
 let scanQueue = [];
 
-// Auto-scan all trackers when Chrome starts
 chrome.runtime.onStartup.addListener(() => {
   console.log("[RR] Chrome started - auto scanning all trackers");
   autoScanAll();
 });
 
-// Also auto-scan when extension is installed/updated
 chrome.runtime.onInstalled.addListener(() => {
   console.log("[RR] Extension installed/updated - auto scanning all trackers");
   autoScanAll();
@@ -19,56 +17,31 @@ chrome.runtime.onInstalled.addListener(() => {
 async function autoScanAll() {
   const data = await chrome.storage.local.get("trackers");
   const trackers = data.trackers || [];
-  if (trackers.length === 0) {
-    console.log("[RR] No trackers to scan");
-    return;
-  }
+  if (trackers.length === 0) return;
 
   console.log("[RR] Auto-scanning", trackers.length, "trackers");
 
-  // First re-create all trackers on server (DB may have reset)
   for (const t of trackers) {
     try {
       const resp = await fetch(`${API_BASE}/api/create`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: t.name,
-          marketplace: t.marketplace,
-          asins: t.asins.join(","),
-          keywords: t.keywords.join("\n"),
-        }),
+        body: JSON.stringify({ name: t.name, marketplace: t.marketplace, asins: t.asins.join(","), keywords: t.keywords.join("\n") }),
       });
-      if (resp.ok) {
-        const result = await resp.json();
-        t.trackerId = result.id;
-      }
+      if (resp.ok) { const result = await resp.json(); t.trackerId = result.id; }
     } catch (e) {
-      console.error("[RR] Failed to re-create tracker:", t.name, e.message);
+      console.error("[RR] Re-create failed:", t.name, e.message);
     }
   }
-  // Save updated tracker IDs
   await chrome.storage.local.set({ trackers });
 
-  // Queue all trackers for scanning
-  scanQueue = trackers.map(t => ({
-    trackerId: t.trackerId,
-    keywords: t.keywords,
-    asins: t.asins,
-    marketplace: t.marketplace,
-  }));
-
-  // Start scanning first in queue
+  scanQueue = trackers.map(t => ({ trackerId: t.trackerId, keywords: t.keywords, asins: t.asins, marketplace: t.marketplace }));
   scanNext();
 }
 
 function scanNext() {
-  if (scanQueue.length === 0) {
-    console.log("[RR] All trackers scanned!");
-    return;
-  }
-  const next = scanQueue.shift();
-  startScan(next, () => scanNext());
+  if (scanQueue.length === 0) { console.log("[RR] All trackers scanned!"); return; }
+  startScan(scanQueue.shift(), () => scanNext());
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -77,17 +50,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     startScan(msg);
   }
   if (msg.type === "GET_STATUS") {
-    const totalSteps = scanState.keywords.length * MAX_PAGES;
-    const currentStep = scanState.currentKeyword * MAX_PAGES + (scanState.currentPage - 1);
+    const kw = scanState.currentKeyword;
+    const total = scanState.keywords.length;
     sendResponse({
       active: scanState.active,
       trackerId: scanState.trackerId,
-      current: scanState.currentKeyword,
-      total: scanState.keywords.length,
-      keyword: scanState.keywords[scanState.currentKeyword] || "",
+      current: kw,
+      total,
+      keyword: scanState.keywords[kw] || "",
       page: scanState.currentPage,
-      totalSteps,
-      currentStep,
+      totalSteps: total * MAX_PAGES,
+      currentStep: kw * MAX_PAGES + (scanState.currentPage - 1),
       queueRemaining: scanQueue.length,
     });
   }
@@ -105,37 +78,35 @@ async function startScan(msg, onFinish) {
 
   onFinishCallback = onFinish || null;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log("[RR] Scanning:", trackerId, keywords.length, "keywords,", asins.length, "ASINs, pages:", MAX_PAGES);
+  console.log("[RR] Scanning:", trackerId, keywords.length, "kws,", asins.length, "ASINs");
 
-  scanState = {
-    active: true,
-    trackerId,
-    keywords,
-    asins,
-    marketplace,
-    currentKeyword: 0,
-    currentPage: 1,
-    results: {},
-  };
+  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {} };
 
-  try {
-    await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" });
-  } catch (e) {}
+  try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
   scanNextPage();
 }
 
+function allAsinsFound(keyword) {
+  const found = scanState.results[keyword] || [];
+  return scanState.asins.every(a => found.some(r => r.asin === a.toUpperCase()));
+}
+
 function scanNextPage() {
-  if (scanState.currentKeyword >= scanState.keywords.length) {
-    finishScan();
+  if (scanState.currentKeyword >= scanState.keywords.length) { finishScan(); return; }
+
+  const keyword = scanState.keywords[scanState.currentKeyword];
+
+  // Skip remaining pages if all ASINs already found for this keyword
+  if (scanState.currentPage > 1 && allAsinsFound(keyword)) {
+    console.log(`[RR] All ASINs found for "${keyword}" - skipping remaining pages`);
+    scanState.currentKeyword++;
+    scanState.currentPage = 1;
+    setTimeout(scanNextPage, 500);
     return;
   }
 
-  const keyword = scanState.keywords[scanState.currentKeyword];
-  const mp = scanState.marketplace;
-  const page = scanState.currentPage;
-  const url = `https://www.${mp}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
-
-  console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
+  const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${scanState.currentPage}`;
+  console.log(`[RR] "${keyword}" pg ${scanState.currentPage}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
   chrome.tabs.create({ url, active: false }, (tab) => {
     if (chrome.runtime.lastError) {
@@ -146,11 +117,11 @@ function scanNextPage() {
     scanState._tabId = tab.id;
     setTimeout(() => {
       if (scanState._tabId === tab.id && scanState.active) {
-        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+        console.log(`[RR] Timeout: "${keyword}" pg ${scanState.currentPage}`);
         try { chrome.tabs.remove(tab.id); } catch (e) {}
         moveToNextPage();
       }
-    }, 30000);
+    }, 15000);
   });
 }
 
@@ -161,7 +132,7 @@ function moveToNextPage() {
     scanState.currentKeyword++;
     scanState.currentPage = 1;
   }
-  const delay = 1500 + Math.random() * 2000;
+  const delay = 800 + Math.random() * 1200;
   setTimeout(scanNextPage, delay);
 }
 
@@ -172,39 +143,25 @@ function handleAmazonResults(results, page, tabId) {
   if (!scanState.results[keyword]) scanState.results[keyword] = [];
   scanState.results[keyword] = scanState.results[keyword].concat(results);
 
-  console.log(`[RR] Got ${results.length} for "${keyword}" pg ${page} (total: ${scanState.results[keyword].length})`);
+  console.log(`[RR] ${results.length} results for "${keyword}" pg ${page} (total: ${scanState.results[keyword].length})`);
   scanState._tabId = null;
-
   try { chrome.tabs.remove(tabId); } catch (e) {}
   moveToNextPage();
 }
 
 async function finishScan() {
-  console.log("[RR] Scan done for", scanState.trackerId, "-", Object.keys(scanState.results).length, "keywords");
-  const payload = {
-    trackerId: scanState.trackerId,
-    asins: scanState.asins,
-    results: scanState.results,
-    scannedAt: new Date().toISOString(),
-  };
+  console.log("[RR] Done:", scanState.trackerId, Object.keys(scanState.results).length, "keywords");
+  const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
   try {
     const resp = await fetch(`${API_BASE}/api/submit-scan/${scanState.trackerId}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
     });
-    const data = await resp.json();
-    console.log("[RR] Submitted:", data);
+    console.log("[RR] Submitted:", await resp.json());
   } catch (e) {
     console.error("[RR] Submit error:", e);
   }
 
   scanState.active = false;
-
-  if (onFinishCallback) {
-    const cb = onFinishCallback;
-    onFinishCallback = null;
-    cb();
-  }
+  if (onFinishCallback) { const cb = onFinishCallback; onFinishCallback = null; cb(); }
 }
