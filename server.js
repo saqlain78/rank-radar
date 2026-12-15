@@ -267,6 +267,11 @@ cron.schedule("0 21 * * *", async () => {
 });
 
 const PORT = process.env.PORT || 5555;
-app.listen(PORT, () => {
-  console.log(`\n  Rank Radar running at http://localhost:${PORT}\n`);
+db.getDb().then(() => {
+  app.listen(PORT, () => {
+    console.log(`\n  Rank Radar running at http://localhost:${PORT}\n`);
+  });
+}).catch(e => {
+  console.error("DB init failed:", e.message);
+  process.exit(1);
 });

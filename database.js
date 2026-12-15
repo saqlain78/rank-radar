@@ -1,20 +1,14 @@
-const initSqlJs = require("sql.js");
-const fs = require("fs");
-const path = require("path");
+const { Pool } = require("pg");
 
-const DB_DIR = process.env.NODE_ENV === "production" && fs.existsSync("/data") ? "/data" : __dirname;
-const DB_PATH = path.join(DB_DIR, "rank_data.db");
-let db = null;
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false },
+  max: 5,
+});
 
 async function getDb() {
-  if (db) return db;
-  const SQL = await initSqlJs();
-  if (fs.existsSync(DB_PATH)) {
-    db = new SQL.Database(fs.readFileSync(DB_PATH));
-  } else {
-    db = new SQL.Database();
-  }
-  db.run(`
+  // Create tables if not exist
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS trackers (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -22,55 +16,27 @@ async function getDb() {
       asins TEXT NOT NULL,
       keywords TEXT NOT NULL,
       tier TEXT NOT NULL DEFAULT 'free',
-      created_at TEXT NOT NULL,
-      last_scan TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      last_scan TIMESTAMPTZ,
       scan_status TEXT DEFAULT 'pending'
     )
   `);
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS rankings (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      tracker_id TEXT NOT NULL,
+      id SERIAL PRIMARY KEY,
+      tracker_id TEXT NOT NULL REFERENCES trackers(id) ON DELETE CASCADE,
       asin TEXT NOT NULL,
       keyword TEXT NOT NULL,
       position INTEGER,
       page INTEGER,
-      sponsored INTEGER DEFAULT 0,
-      checked_at TEXT NOT NULL,
-      date TEXT NOT NULL,
-      FOREIGN KEY (tracker_id) REFERENCES trackers(id)
+      sponsored BOOLEAN DEFAULT FALSE,
+      checked_at TIMESTAMPTZ NOT NULL,
+      date TEXT NOT NULL
     )
   `);
-  db.run("CREATE INDEX IF NOT EXISTS idx_rank_lookup ON rankings(tracker_id, asin, keyword, date)");
-  db.run("CREATE INDEX IF NOT EXISTS idx_rank_date ON rankings(tracker_id, date)");
-  persist();
-  return db;
-}
-
-function persist() {
-  if (!db) return;
-  fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
-}
-
-function query(d, sql, params) {
-  const stmt = d.prepare(sql);
-  if (params) stmt.bind(params);
-  return stmt;
-}
-
-function allRows(d, sql, params) {
-  const stmt = query(d, sql, params);
-  const rows = [];
-  while (stmt.step()) rows.push(stmt.getAsObject());
-  stmt.free();
-  return rows;
-}
-
-function oneRow(d, sql, params) {
-  const stmt = query(d, sql, params);
-  const row = stmt.step() ? stmt.getAsObject() : null;
-  stmt.free();
-  return row;
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_rank_lookup ON rankings(tracker_id, asin, keyword, date)");
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_rank_date ON rankings(tracker_id, date)");
+  return pool;
 }
 
 const TIER_LIMITS = {
@@ -80,83 +46,72 @@ const TIER_LIMITS = {
 };
 
 async function createTracker(id, name, marketplace, asins, keywords, tier = "free") {
-  const d = await getDb();
-  d.run(
-    "INSERT INTO trackers (id, name, marketplace, asins, keywords, tier, created_at) VALUES (?,?,?,?,?,?,?)",
-    [id, name, marketplace, JSON.stringify(asins), JSON.stringify(keywords), tier, new Date().toISOString()]
+  await pool.query(
+    `INSERT INTO trackers (id, name, marketplace, asins, keywords, tier, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,NOW())
+     ON CONFLICT (id) DO UPDATE SET name=$2, marketplace=$3, asins=$4, keywords=$5`,
+    [id, name, marketplace, JSON.stringify(asins), JSON.stringify(keywords), tier]
   );
-  persist();
 }
 
 async function getTracker(id) {
-  const d = await getDb();
-  const row = oneRow(d, "SELECT * FROM trackers WHERE id = ?", [id]);
-  if (row) {
-    row.asins = JSON.parse(row.asins);
-    row.keywords = JSON.parse(row.keywords);
+  const { rows } = await pool.query("SELECT * FROM trackers WHERE id = $1", [id]);
+  if (rows[0]) {
+    rows[0].asins = JSON.parse(rows[0].asins);
+    rows[0].keywords = JSON.parse(rows[0].keywords);
   }
-  return row;
+  return rows[0] || null;
 }
 
 async function getAllTrackers() {
-  const d = await getDb();
-  const rows = allRows(d, "SELECT * FROM trackers ORDER BY created_at DESC");
+  const { rows } = await pool.query("SELECT * FROM trackers ORDER BY created_at DESC");
   return rows.map(r => ({ ...r, asins: JSON.parse(r.asins), keywords: JSON.parse(r.keywords) }));
 }
 
 async function updateTrackerScan(id, status) {
-  const d = await getDb();
-  d.run("UPDATE trackers SET last_scan = ?, scan_status = ? WHERE id = ?",
-    [new Date().toISOString(), status, id]);
-  persist();
+  await pool.query("UPDATE trackers SET last_scan = NOW(), scan_status = $1 WHERE id = $2", [status, id]);
 }
 
 async function deleteTracker(id) {
-  const d = await getDb();
-  d.run("DELETE FROM rankings WHERE tracker_id = ?", [id]);
-  d.run("DELETE FROM trackers WHERE id = ?", [id]);
-  persist();
+  await pool.query("DELETE FROM trackers WHERE id = $1", [id]);
 }
 
 async function saveRanking(trackerId, asin, keyword, position, page, sponsored, checkedAt) {
-  const d = await getDb();
   const now = checkedAt || new Date().toISOString();
   const date = now.slice(0, 10);
-  d.run(
-    "INSERT INTO rankings (tracker_id, asin, keyword, position, page, sponsored, checked_at, date) VALUES (?,?,?,?,?,?,?,?)",
-    [trackerId, asin, keyword, position, page, sponsored ? 1 : 0, now, date]
+  await pool.query(
+    "INSERT INTO rankings (tracker_id, asin, keyword, position, page, sponsored, checked_at, date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+    [trackerId, asin, keyword, position, page, sponsored, now, date]
   );
-  persist();
 }
 
 async function getLatestRankings(trackerId) {
-  const d = await getDb();
-  return allRows(d, `
+  const { rows } = await pool.query(`
     SELECT r.* FROM rankings r
     INNER JOIN (
       SELECT asin, keyword, MAX(checked_at) as max_checked
-      FROM rankings WHERE tracker_id = ?1
+      FROM rankings WHERE tracker_id = $1
       GROUP BY asin, keyword
     ) latest ON r.asin = latest.asin AND r.keyword = latest.keyword AND r.checked_at = latest.max_checked
-    WHERE r.tracker_id = ?2
+    WHERE r.tracker_id = $1
     ORDER BY r.keyword, r.position
-  `, [trackerId, trackerId]);
+  `, [trackerId]);
+  return rows;
 }
 
 async function getKeywordHistory(trackerId, asin, keyword, days = 2) {
-  const d = await getDb();
-  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  return allRows(d,
-    "SELECT date, position FROM rankings WHERE tracker_id=? AND asin=? AND keyword=? AND date>=? ORDER BY date",
-    [trackerId, asin, keyword, since]);
+  const { rows } = await pool.query(
+    "SELECT date, position FROM rankings WHERE tracker_id=$1 AND asin=$2 AND keyword=$3 AND date >= (CURRENT_DATE - $4 * INTERVAL '1 day')::TEXT ORDER BY date",
+    [trackerId, asin, keyword, days]
+  );
+  return rows;
 }
 
 async function getRankMatrix(trackerId, asin, days = 30) {
-  const d = await getDb();
-  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  const rows = allRows(d,
-    "SELECT keyword, date, position FROM rankings WHERE tracker_id=? AND asin=? AND date>=? ORDER BY keyword, date",
-    [trackerId, asin, since]);
+  const { rows } = await pool.query(
+    "SELECT keyword, date, position FROM rankings WHERE tracker_id=$1 AND asin=$2 AND date >= (CURRENT_DATE - $3 * INTERVAL '1 day')::TEXT ORDER BY keyword, date",
+    [trackerId, asin, days]
+  );
   const matrix = {};
   for (const r of rows) {
     if (!matrix[r.keyword]) matrix[r.keyword] = {};
@@ -166,12 +121,15 @@ async function getRankMatrix(trackerId, asin, days = 30) {
 }
 
 async function getAllDates(trackerId, days = 30) {
-  const d = await getDb();
-  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  return allRows(d,
-    "SELECT DISTINCT date FROM rankings WHERE tracker_id=? AND date>=? ORDER BY date",
-    [trackerId, since]).map(r => r.date);
+  const { rows } = await pool.query(
+    "SELECT DISTINCT date FROM rankings WHERE tracker_id=$1 AND date >= (CURRENT_DATE - $2 * INTERVAL '1 day')::TEXT ORDER BY date",
+    [trackerId, days]
+  );
+  return rows.map(r => r.date);
 }
+
+// No-op persist (PostgreSQL handles persistence)
+function persist() {}
 
 module.exports = {
   getDb, persist, createTracker, getTracker, getAllTrackers, updateTrackerScan, deleteTracker,
