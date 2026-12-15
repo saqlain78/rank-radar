@@ -1,5 +1,8 @@
 (function () {
   const results = [];
+  const urlParams = new URLSearchParams(window.location.search);
+  const page = parseInt(urlParams.get("page")) || 1;
+  const perPage = 48;
   let position = 0;
 
   document.querySelectorAll('[data-component-type="s-search-result"]').forEach((el) => {
@@ -12,8 +15,8 @@
     );
     results.push({
       asin: asin.toUpperCase(),
-      position,
-      page: 1,
+      position: (page - 1) * perPage + position,
+      page,
       sponsored,
     });
   });
@@ -21,5 +24,6 @@
   chrome.runtime.sendMessage({
     type: "AMAZON_RESULTS",
     results,
+    page,
   });
 })();

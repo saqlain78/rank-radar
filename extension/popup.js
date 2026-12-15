@@ -1,136 +1,195 @@
 const $ = (id) => document.getElementById(id);
 const API = "https://rank-radar.onrender.com";
 
-document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["asins", "keywords", "marketplace", "name", "lastTrackerId"], (data) => {
-    if (data.asins) $("asins").value = data.asins;
-    if (data.keywords) $("keywords").value = data.keywords;
-    if (data.marketplace) $("marketplace").value = data.marketplace;
-    if (data.name) $("name").value = data.name;
-    if (data.lastTrackerId) {
-      $("dashLink").style.display = "block";
-      $("dashUrl").href = `${API}/track/${data.lastTrackerId}`;
-    }
-  });
+let trackers = [];
 
-  const btn = $("scanBtn");
-  if (btn) {
-    btn.addEventListener("click", () => {
-      startScan().catch(e => showError("Error: " + e.message));
-    });
-  }
+document.addEventListener("DOMContentLoaded", () => {
+  loadTrackers();
+
+  $("tabTrackers").addEventListener("click", () => switchTab("trackers"));
+  $("tabAdd").addEventListener("click", () => switchTab("add"));
+  $("btnAdd").addEventListener("click", () => addTracker().catch(e => showAddError(e.message)));
+  $("searchInput").addEventListener("input", renderTrackers);
 });
 
-async function startScan() {
-  $("scanBtn").textContent = "Starting...";
-  const asinsRaw = $("asins").value.trim();
-  const keywordsRaw = $("keywords").value.trim();
-  const marketplace = $("marketplace").value;
-  const name = $("name").value.trim() || "My Tracker";
-
-  if (!asinsRaw) { showError("Enter at least one ASIN"); return; }
-  if (!keywordsRaw) { showError("Enter at least one keyword"); return; }
-
-  const asins = asinsRaw.split(/[\n,]+/).map(a => a.trim()).filter(Boolean);
-  const keywords = keywordsRaw.split(/[\n]+/).map(k => k.trim()).filter(Boolean);
-
-  if (asins.length === 0) { showError("Enter valid ASINs"); return; }
-  if (keywords.length === 0) { showError("Enter valid keywords"); return; }
-
-  // Save for next time
-  chrome.storage.local.set({ asins: asinsRaw, keywords: keywordsRaw, marketplace, name });
-
-  $("scanBtn").disabled = true;
-  $("error").style.display = "none";
-  $("status").classList.add("active");
-  $("statusText").textContent = "Creating tracker...";
-  $("progressBar").style.width = "0%";
-
-  try {
-    // Create tracker via API
-    const resp = await fetch(`${API}/api/create`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        marketplace,
-        asins: asins.join(","),
-        keywords: keywords.join("\n"),
-      }),
-    });
-
-    if (!resp.ok) {
-      const err = await resp.json();
-      showError(err.error || "Failed to create tracker"); return;
-    }
-
-    const data = await resp.json();
-    const trackerId = data.id;
-
-    chrome.storage.local.set({ lastTrackerId: trackerId });
-    $("dashLink").style.display = "block";
-    $("dashUrl").href = `${API}/track/${trackerId}`;
-
-    $("statusText").textContent = "Starting scan...";
-
-    // Tell background to scan with all data
-    chrome.runtime.sendMessage({
-      type: "START_SCAN",
-      trackerId,
-      keywords,
-      asins,
-      marketplace,
-      name
-    }, () => {
-      if (chrome.runtime.lastError) {
-        showError("Extension error: " + chrome.runtime.lastError.message);
-        return;
-      }
-      setTimeout(pollStatus, 2000);
-    });
-  } catch (e) {
-    showError("Network error: " + e.message);
-  }
+function switchTab(tab) {
+  $("tabTrackers").classList.toggle("active", tab === "trackers");
+  $("tabAdd").classList.toggle("active", tab === "add");
+  $("trackerListView").style.display = tab === "trackers" ? "block" : "none";
+  $("addFormView").style.display = tab === "add" ? "block" : "none";
 }
 
-function pollStatus() {
+function loadTrackers() {
+  chrome.storage.local.get("trackers", (data) => {
+    trackers = data.trackers || [];
+    renderTrackers();
+  });
+}
+
+function saveTrackers() {
+  chrome.storage.local.set({ trackers });
+}
+
+function renderTrackers() {
+  const query = $("searchInput").value.toLowerCase().trim();
+  const filtered = query
+    ? trackers.filter(t => t.name.toLowerCase().includes(query) || t.asins.some(a => a.toLowerCase().includes(query)))
+    : trackers;
+
+  const list = $("trackerList");
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="empty">${query ? "No matches found." : "No trackers yet. Click \"+ Add New\" to start."}</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered.map((t, i) => {
+    const idx = trackers.indexOf(t);
+    return `
+    <div class="tracker-item" data-idx="${idx}">
+      <div class="tracker-top">
+        <div>
+          <div class="tracker-name">${esc(t.name)}</div>
+          <div class="tracker-meta">${t.asins.length} ASINs · ${t.keywords.length} KWs · ${t.marketplace === "amazon.com" ? "US" : "UK"}</div>
+        </div>
+        <div class="tracker-actions">
+          <button class="btn-scan" data-action="scan" data-idx="${idx}">Scan</button>
+          <a class="btn-view" href="${API}/track/${t.trackerId}" target="_blank">View</a>
+          <button class="btn-delete" data-action="delete" data-idx="${idx}">✕</button>
+        </div>
+      </div>
+      <div class="scan-status" id="status-${idx}"></div>
+      <div class="progress-mini" id="progress-${idx}"><div class="progress-mini-bar" id="bar-${idx}" style="width:0%"></div></div>
+    </div>`;
+  }).join("");
+
+  list.querySelectorAll("[data-action=scan]").forEach(btn => {
+    btn.addEventListener("click", () => scanTracker(parseInt(btn.dataset.idx)));
+  });
+  list.querySelectorAll("[data-action=delete]").forEach(btn => {
+    btn.addEventListener("click", () => deleteTracker(parseInt(btn.dataset.idx)));
+  });
+}
+
+async function addTracker() {
+  const name = $("addName").value.trim();
+  const asinsRaw = $("addAsins").value.trim();
+  const keywordsRaw = $("addKeywords").value.trim();
+  const marketplace = $("addMarketplace").value;
+
+  if (!name) { showAddError("Enter brand/name"); return; }
+  if (!asinsRaw) { showAddError("Enter at least one ASIN"); return; }
+  if (!keywordsRaw) { showAddError("Enter at least one keyword"); return; }
+
+  const asins = asinsRaw.split(/[\n,]+/).map(a => a.trim().toUpperCase()).filter(Boolean);
+  const keywords = keywordsRaw.split(/[\n]+/).map(k => k.trim()).filter(Boolean);
+
+  $("btnAdd").disabled = true;
+  $("btnAdd").textContent = "Creating...";
+  $("addError").style.display = "none";
+
+  const resp = await fetch(`${API}/api/create`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: `${name} - ${asins[0]}`, marketplace, asins: asins.join(","), keywords: keywords.join("\n") }),
+  });
+
+  if (!resp.ok) {
+    const err = await resp.json();
+    showAddError(err.error || "Failed"); return;
+  }
+
+  const data = await resp.json();
+
+  trackers.push({
+    name: `${name} - ${asins[0]}`,
+    trackerId: data.id,
+    asins,
+    keywords,
+    marketplace,
+  });
+  saveTrackers();
+
+  $("addName").value = "";
+  $("addAsins").value = "";
+  $("addKeywords").value = "";
+  $("btnAdd").disabled = false;
+  $("btnAdd").textContent = "Add & Scan";
+
+  switchTab("trackers");
+  renderTrackers();
+
+  // Auto scan
+  scanTracker(trackers.length - 1);
+}
+
+function scanTracker(idx) {
+  const t = trackers[idx];
+  if (!t) return;
+
+  const btn = document.querySelector(`[data-action=scan][data-idx="${idx}"]`);
+  if (btn) { btn.disabled = true; btn.textContent = "..."; }
+
+  const statusEl = $(`status-${idx}`);
+  const progressEl = $(`progress-${idx}`);
+  if (statusEl) { statusEl.classList.add("active"); statusEl.textContent = "Starting scan..."; }
+  if (progressEl) progressEl.classList.add("active");
+
+  chrome.runtime.sendMessage({
+    type: "START_SCAN",
+    trackerId: t.trackerId,
+    keywords: t.keywords,
+    asins: t.asins,
+    marketplace: t.marketplace,
+  }, () => {
+    if (chrome.runtime.lastError) return;
+    pollTrackerStatus(idx);
+  });
+}
+
+function pollTrackerStatus(idx) {
   chrome.runtime.sendMessage({ type: "GET_STATUS" }, (status) => {
-    if (chrome.runtime.lastError) {
-      showError("Lost connection to extension.");
-      return;
-    }
+    if (chrome.runtime.lastError) return;
 
-    if (!status) {
-      $("statusText").textContent = "Waiting...";
-      setTimeout(pollStatus, 2000);
-      return;
-    }
+    const statusEl = $(`status-${idx}`);
+    const barEl = $(`bar-${idx}`);
+    const btn = document.querySelector(`[data-action=scan][data-idx="${idx}"]`);
 
-    if (!status.active && status.total === 0) {
-      $("statusText").textContent = "Loading tracker...";
-      setTimeout(pollStatus, 2000);
+    if (!status || (!status.active && status.total === 0)) {
+      if (statusEl) statusEl.textContent = "Waiting...";
+      setTimeout(() => pollTrackerStatus(idx), 2000);
       return;
     }
 
     if (!status.active && status.total > 0) {
-      $("statusText").textContent = "Scan complete! Check dashboard ↓";
-      $("progressBar").style.width = "100%";
-      $("scanBtn").disabled = false;
-      $("scanBtn").textContent = "Scan Again";
+      if (statusEl) statusEl.textContent = "✓ Scan complete!";
+      if (barEl) barEl.style.width = "100%";
+      if (btn) { btn.disabled = false; btn.textContent = "Scan"; }
       return;
     }
 
-    const pct = status.total ? Math.round((status.current / status.total) * 100) : 0;
-    $("statusText").textContent = `Scanning: "${status.keyword}" (${status.current + 1}/${status.total})`;
-    $("progressBar").style.width = pct + "%";
+    const pct = status.totalSteps ? Math.round((status.currentStep / status.totalSteps) * 100) : 0;
+    if (statusEl) statusEl.textContent = `"${status.keyword}" pg ${status.page}/5 (${status.current + 1}/${status.total} kws)`;
+    if (barEl) barEl.style.width = pct + "%";
 
-    setTimeout(pollStatus, 1500);
+    setTimeout(() => pollTrackerStatus(idx), 1500);
   });
 }
 
-function showError(msg) {
-  $("error").textContent = msg;
-  $("error").style.display = "block";
-  $("scanBtn").disabled = false;
-  $("status").classList.remove("active");
+function deleteTracker(idx) {
+  trackers.splice(idx, 1);
+  saveTrackers();
+  renderTrackers();
+}
+
+function showAddError(msg) {
+  $("addError").textContent = msg;
+  $("addError").style.display = "block";
+  $("btnAdd").disabled = false;
+  $("btnAdd").textContent = "Add & Scan";
+}
+
+function esc(s) {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
 }
