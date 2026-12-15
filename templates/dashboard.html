@@ -55,7 +55,7 @@ tr:hover{background:#1c2128}
 .down{color:#f85149}
 .same{color:#8b949e}
 
-.heatmap{border-collapse:collapse;font-size:11px;width:100%;overflow-x:auto;display:block}
+.heatmap{border-collapse:collapse;font-size:11px;width:100%;overflow-x:auto;display:block;max-height:70vh;overflow-y:auto}
 .heatmap th,.heatmap td{padding:5px 7px;border:1px solid #21262d;text-align:center;white-space:nowrap}
 .heatmap th{background:#21262d;position:sticky;top:0}
 .heatmap .kw{text-align:left;position:sticky;left:0;background:#161b22;min-width:180px;max-width:280px;overflow:hidden;text-overflow:ellipsis;font-weight:500}
@@ -248,13 +248,14 @@ async function checkScanStatus() {
     banner.className = 'scan-banner scanning';
     document.getElementById('scanText').textContent = 'Scanning keywords... Rankings will update automatically.';
     btn.disabled = true; btn.textContent = 'Scanning...';
-    setTimeout(() => { load(); checkScanStatus(); }, 15000);
+    setTimeout(checkScanStatus, 15000);
   } else if (d.status === 'done') {
     banner.style.display = 'flex';
     banner.className = 'scan-banner done';
     document.getElementById('scanText').textContent = 'Scan complete! Showing latest rankings.';
     banner.querySelector('.spinner').style.display = 'none';
     btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
+    load(); // Reload data once when scan completes
     setTimeout(() => { banner.style.display = 'none'; }, 5000);
   } else {
     banner.style.display = 'none';
