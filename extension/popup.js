@@ -222,7 +222,7 @@ function pollTrackerStatus(idx) {
     }
 
     const pct = status.totalSteps ? Math.round((status.currentStep / status.totalSteps) * 100) : 0;
-    if (statusEl) statusEl.textContent = `"${status.keyword}" pg ${status.page}/5 (${status.current + 1}/${status.total} kws)`;
+    if (statusEl) statusEl.textContent = `Scanning... ${status.currentStep}/${status.totalSteps} keywords (${pct}%)`;
     if (barEl) barEl.style.width = pct + "%";
 
     setTimeout(() => pollTrackerStatus(idx), 1500);
