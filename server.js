@@ -81,6 +81,16 @@ app.get("/api/tracker/:id", async (req, res) => {
   }
 });
 
+app.get("/api/tracker/:id", async (req, res) => {
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+    res.json(tracker);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get("/api/rankings/:id", async (req, res) => {
   try {
     const tracker = await db.getTracker(req.params.id);

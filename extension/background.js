@@ -4,8 +4,8 @@ let scanState = { active: false, trackerId: null, keywords: [], asins: [], marke
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "START_SCAN") {
-    startScan(msg.trackerId);
-    sendResponse({ ok: true });
+    startScan(msg.trackerId).then(() => sendResponse({ ok: true })).catch(e => sendResponse({ error: e.message }));
+    return true;
   }
   if (msg.type === "GET_STATUS") {
     sendResponse({
@@ -25,9 +25,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function startScan(trackerId) {
   if (scanState.active) return;
 
+  console.log("[RR] Fetching tracker:", trackerId);
   const resp = await fetch(`${API_BASE}/api/tracker/${trackerId}`);
-  if (!resp.ok) return;
+  if (!resp.ok) {
+    console.error("[RR] Tracker not found:", resp.status);
+    return;
+  }
   const tracker = await resp.json();
+  console.log("[RR] Tracker loaded:", tracker.name, "Keywords:", tracker.keywords.length);
 
   scanState = {
     active: true,
@@ -53,11 +58,19 @@ function scanNextKeyword() {
   const mp = scanState.marketplace;
   const url = `https://www.${mp}/s?k=${encodeURIComponent(keyword)}`;
 
+  console.log(`[RR] Scanning keyword ${scanState.currentIndex + 1}/${scanState.keywords.length}: "${keyword}"`);
+
   chrome.tabs.create({ url, active: false }, (tab) => {
+    if (chrome.runtime.lastError) {
+      console.error("[RR] Tab create error:", chrome.runtime.lastError.message);
+      scanState.currentIndex++;
+      setTimeout(scanNextKeyword, 1000);
+      return;
+    }
     scanState._tabId = tab.id;
     setTimeout(() => {
       if (scanState._tabId === tab.id && scanState.active) {
-        console.log(`[TIMEOUT] keyword: ${keyword}`);
+        console.log(`[RR] Timeout for keyword: "${keyword}"`);
         try { chrome.tabs.remove(tab.id); } catch (e) {}
         scanState.currentIndex++;
         setTimeout(scanNextKeyword, 1000);
@@ -70,6 +83,7 @@ function handleAmazonResults(results, tabId) {
   const keyword = scanState.keywords[scanState.currentIndex];
   if (!keyword) return;
 
+  console.log(`[RR] Got ${results.length} results for "${keyword}"`);
   scanState.results[keyword] = results;
   scanState._tabId = null;
 
@@ -82,6 +96,7 @@ function handleAmazonResults(results, tabId) {
 }
 
 async function finishScan() {
+  console.log("[RR] Scan complete, submitting results...");
   const payload = {
     trackerId: scanState.trackerId,
     asins: scanState.asins,
@@ -90,13 +105,15 @@ async function finishScan() {
   };
 
   try {
-    await fetch(`${API_BASE}/api/submit-scan/${scanState.trackerId}`, {
+    const resp = await fetch(`${API_BASE}/api/submit-scan/${scanState.trackerId}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    const data = await resp.json();
+    console.log("[RR] Submit response:", data);
   } catch (e) {
-    console.error("[SUBMIT ERROR]", e);
+    console.error("[RR] Submit error:", e);
   }
 
   scanState.active = false;
