@@ -73,12 +73,23 @@ async function startScan(msg, onFinish) {
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Create minimized window
-  chrome.windows.create({ url: "about:blank", state: "minimized", focused: false }, (win) => {
+  // Create tiny off-screen popup window - invisible to user
+  chrome.windows.create({
+    url: "about:blank",
+    type: "popup",
+    width: 100,
+    height: 100,
+    left: -9999,
+    top: -9999,
+    focused: false,
+  }, (win) => {
     if (chrome.runtime.lastError) {
+      console.log("[RR] Window fallback: using current window", chrome.runtime.lastError.message);
       scanState.windowId = null;
     } else {
       scanState.windowId = win.id;
+      console.log("[RR] Hidden window created:", win.id);
+      // Remove blank tab
       if (win.tabs && win.tabs[0]) chrome.tabs.remove(win.tabs[0].id, () => {});
     }
     scanNextPage();
@@ -133,7 +144,10 @@ function scanNextPage() {
   });
 }
 
+let advancing = false;
 function advanceScan() {
+  if (advancing) return;
+  advancing = true;
   if (scanState.currentPage < MAX_PAGES) {
     scanState.currentPage++;
   } else {
@@ -141,7 +155,7 @@ function advanceScan() {
     scanState.currentPage = 1;
   }
   const delay = 1000 + Math.random() * 1500;
-  setTimeout(scanNextPage, delay);
+  setTimeout(() => { advancing = false; scanNextPage(); }, delay);
 }
 
 function handleAmazonResults(results, page, tabId) {
