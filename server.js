@@ -48,9 +48,6 @@ app.post("/api/create", async (req, res) => {
     const mp = marketplace || "amazon.com";
     await db.createTracker(id, name, mp, asinList, kwList, plan);
 
-    scanQueue.push(id);
-    setImmediate(() => { if (!scanning) processScanQueue(); });
-
     res.json({ status: "ok", id, url: `/track/${id}` });
   } catch (e) {
     res.status(500).json({ error: e.message });

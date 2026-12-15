@@ -26,7 +26,7 @@ function fetchWithTimeout(url, opts, ms = 10000) {
     });
 }
 
-async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
+async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 1) {
   const results = [];
   let position = 0;
 
