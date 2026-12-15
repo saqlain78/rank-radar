@@ -93,7 +93,6 @@ function createHiddenWindow(callback) {
     scanState.windowId = win.id;
     chrome.windows.update(win.id, { state: "minimized" }, () => {
       console.log("[RR] Hidden window created & minimized:", win.id);
-      if (win.tabs && win.tabs[0]) chrome.tabs.remove(win.tabs[0].id, () => {});
       callback();
     });
   });
