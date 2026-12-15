@@ -109,8 +109,8 @@ footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
 
   <div class="tab-content active" id="tableTab">
     <table>
-      <thead><tr><th>#</th><th>Keyword</th><th>ASIN</th><th>Rank</th><th>Page</th><th>Change</th><th>Spons.</th><th>Checked</th></tr></thead>
-      <tbody id="tbody"><tr><td colspan="8" style="text-align:center;color:#8b949e;padding:30px">Loading rankings...</td></tr></tbody>
+      <thead><tr><th>#</th><th>Keyword</th><th>ASIN</th><th>Rank</th><th>Page</th><th>Change</th><th>Variation Ranking</th><th>Spons.</th><th>Checked</th></tr></thead>
+      <tbody id="tbody"><tr><td colspan="9" style="text-align:center;color:#8b949e;padding:30px">Loading rankings...</td></tr></tbody>
     </table>
   </div>
 
@@ -154,7 +154,7 @@ function pickAsin(a) { currentAsin = a; renderAsinChips(); renderTable(); update
 function renderTable() {
   const rows = rankings.filter(r => !currentAsin || r.asin === currentAsin);
   if (!rows.length) {
-    document.getElementById('tbody').innerHTML = '<tr><td colspan="8" style="text-align:center;color:#8b949e;padding:30px">No data yet. First scan may take a few minutes.</td></tr>';
+    document.getElementById('tbody').innerHTML = '<tr><td colspan="9" style="text-align:center;color:#8b949e;padding:30px">No data yet. First scan may take a few minutes.</td></tr>';
     return;
   }
   document.getElementById('tbody').innerHTML = rows.map((r,i) => {
@@ -167,7 +167,20 @@ function renderTable() {
       else if (r.change < 0) ch = `<span class="down">&#9660; ${Math.abs(r.change)}</span>`;
       else ch = '<span class="same">&#8212;</span>';
     }
-    return `<tr><td>${i+1}</td><td>${esc(r.keyword)}</td><td><code>${r.asin}</code></td><td><span class="badge ${bc}">${disp}</span></td><td>${r.page||'--'}</td><td>${ch}</td><td>${r.sponsored?'Yes':''}</td><td style="color:#8b949e;font-size:11px">${r.checked_at?r.checked_at.slice(0,16).replace('T',' '):''}</td></tr>`;
+    // Check if another variation ASIN is ranking for this keyword
+    let varCol = '';
+    if (p == null && tracker.asins.length > 1) {
+      const others = rankings.filter(o => o.keyword === r.keyword && o.asin !== r.asin && o.position != null);
+      if (others.length) {
+        others.sort((a,b) => a.position - b.position);
+        varCol = others.map(o => `<code style="color:#22c55e">${o.asin}</code> <span class="badge ${o.position<=3?'b1':o.position<=10?'b2':o.position<=20?'b3':o.position<=50?'b4':'b5'}">#${o.position}</span>`).join('<br>');
+      } else {
+        varCol = '<span style="color:#8b949e">--</span>';
+      }
+    } else {
+      varCol = '<span style="color:#8b949e">--</span>';
+    }
+    return `<tr><td>${i+1}</td><td>${esc(r.keyword)}</td><td><code>${r.asin}</code></td><td><span class="badge ${bc}">${disp}</span></td><td>${r.page||'--'}</td><td>${ch}</td><td>${varCol}</td><td>${r.sponsored?'Yes':''}</td><td style="color:#8b949e;font-size:11px">${r.checked_at?r.checked_at.slice(0,16).replace('T',' '):''}</td></tr>`;
   }).join('');
 }
 
