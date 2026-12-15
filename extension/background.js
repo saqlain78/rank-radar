@@ -1,11 +1,11 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
-const BATCH_SIZE = 10;
+const BATCH_SIZE = 5;
 
 let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", results: {}, jobs: [], jobIndex: 0 };
-let tabKeywordMap = {};
-let pendingTabs = new Set();
+let pendingTabs = new Map(); // tabId -> { keyword, page, done }
 let scanQueue = [];
+let onFinishCallback = null;
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
 
@@ -47,29 +47,71 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       total: scanState.keywords.length,
       keyword: "Batch scanning...",
       page: 0,
-      totalSteps: scanState.keywords.length * MAX_PAGES,
-      currentStep: done * MAX_PAGES,
+      totalSteps: scanState.jobs.length,
+      currentStep: scanState.jobIndex - pendingTabs.size,
       queueRemaining: scanQueue.length,
     });
-  }
-  if (msg.type === "AMAZON_RESULTS") {
-    handleAmazonResults(msg.results, msg.page, sender.tab.id);
-    sendResponse({ ok: true });
   }
   return true;
 });
 
-let onFinishCallback = null;
+// When a tab finishes loading, extract results via executeScript
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status !== "complete") return;
+  if (!pendingTabs.has(tabId)) return;
+  const info = pendingTabs.get(tabId);
+  if (info.done) return;
+  info.done = true;
+
+  // Small delay for DOM to settle
+  setTimeout(() => extractResults(tabId, info), 1500);
+});
+
+function extractResults(tabId, info) {
+  chrome.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const results = [];
+      const urlParams = new URLSearchParams(window.location.search);
+      const page = parseInt(urlParams.get("page")) || 1;
+      const perPage = 48;
+      let position = 0;
+      document.querySelectorAll('[data-component-type="s-search-result"]').forEach((el) => {
+        const asin = el.getAttribute("data-asin");
+        if (!asin) return;
+        position++;
+        const sponsored = !!(
+          el.querySelector('[data-component-type="sp-sponsored-result"]') ||
+          el.textContent.match(/Sponsored/i)
+        );
+        results.push({ asin: asin.toUpperCase(), position: (page - 1) * perPage + position, page, sponsored });
+      });
+      return results;
+    }
+  }, (injectionResults) => {
+    if (chrome.runtime.lastError) {
+      console.error("[RR] Script error:", chrome.runtime.lastError.message);
+    } else {
+      const results = injectionResults?.[0]?.result || [];
+      if (!scanState.results[info.keyword]) scanState.results[info.keyword] = [];
+      scanState.results[info.keyword] = scanState.results[info.keyword].concat(results);
+      console.log(`[RR] ${results.length} results "${info.keyword}" pg ${info.page}`);
+    }
+
+    pendingTabs.delete(tabId);
+    chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
+    launchBatch();
+  });
+}
 
 async function startScan(msg, onFinish) {
   if (scanState.active) return;
   onFinishCallback = onFinish || null;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log(`[RR] Scanning: ${trackerId}, ${keywords.length} keywords, batch size ${BATCH_SIZE}`);
+  console.log(`[RR] Scanning: ${trackerId}, ${keywords.length} keywords, batch ${BATCH_SIZE}`);
 
   scanState = { active: true, trackerId, keywords, asins, marketplace, results: {}, jobs: [], jobIndex: 0 };
-  tabKeywordMap = {};
-  pendingTabs = new Set();
+  pendingTabs = new Map();
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
@@ -96,65 +138,31 @@ function launchBatch() {
     const job = scanState.jobs[scanState.jobIndex++];
     const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(job.keyword)}&page=${job.page}`;
 
-    (function(kw, pg) {
-      function tryCreate(retries) {
-        chrome.tabs.create({ url, active: false }, (tab) => {
-          if (chrome.runtime.lastError) {
-            const err = chrome.runtime.lastError.message;
-            if (retries > 0 && (err.includes("cannot be edited") || err.includes("dragging"))) {
-              setTimeout(() => tryCreate(retries - 1), 2000);
-              return;
-            }
-            console.error("[RR] Tab error:", err);
-            launchMore();
-            return;
-          }
-          tabKeywordMap[tab.id] = { keyword: kw, page: pg };
-          pendingTabs.add(tab.id);
-
-          setTimeout(() => {
-            if (pendingTabs.has(tab.id)) {
-              console.log(`[RR] Timeout: "${kw}" pg ${pg}`);
-              pendingTabs.delete(tab.id);
-              delete tabKeywordMap[tab.id];
-              chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
-              launchMore();
-            }
-          }, 20000);
-        });
+    chrome.tabs.create({ url, active: false }, (tab) => {
+      if (chrome.runtime.lastError) {
+        console.error("[RR] Tab error:", chrome.runtime.lastError.message);
+        setTimeout(() => launchBatch(), 1000);
+        return;
       }
-      tryCreate(3);
-    })(job.keyword, job.page);
+      pendingTabs.set(tab.id, { keyword: job.keyword, page: job.page, done: false });
+
+      // Timeout
+      setTimeout(() => {
+        if (pendingTabs.has(tab.id)) {
+          console.log(`[RR] Timeout: "${job.keyword}" pg ${job.page}`);
+          pendingTabs.delete(tab.id);
+          chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
+          launchBatch();
+        }
+      }, 25000);
+    });
   }
-}
-
-function launchMore() {
-  setTimeout(() => launchBatch(), 300);
-}
-
-function handleAmazonResults(results, page, tabId) {
-  const info = tabKeywordMap[tabId];
-  if (!info) {
-    chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
-    return;
-  }
-
-  if (!scanState.results[info.keyword]) scanState.results[info.keyword] = [];
-  scanState.results[info.keyword] = scanState.results[info.keyword].concat(results);
-
-  console.log(`[RR] ${results.length} results "${info.keyword}" pg ${info.page} (total: ${scanState.results[info.keyword].length})`);
-
-  pendingTabs.delete(tabId);
-  delete tabKeywordMap[tabId];
-  chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
-
-  launchMore();
 }
 
 async function finishScan() {
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
-  console.log(`[RR] Scan complete: ${scanState.trackerId}, ${kwCount} keywords, ${totalResults} results`);
+  console.log(`[RR] Done: ${kwCount} keywords, ${totalResults} results`);
 
   const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
@@ -168,7 +176,7 @@ async function finishScan() {
       if (resp.ok) break;
       if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
     } catch (e) {
-      console.error("[RR] Submit attempt " + attempt + ":", e.message);
+      console.error("[RR] Submit error:", e.message);
       if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
     }
   }
