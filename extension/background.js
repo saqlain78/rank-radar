@@ -173,13 +173,19 @@ async function finishScan() {
   console.log("[RR] Done:", scanState.trackerId, Object.keys(scanState.results).length, "keywords");
   const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
-  try {
-    const resp = await fetch(`${API_BASE}/api/submit-scan/${scanState.trackerId}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
-    });
-    console.log("[RR] Submitted:", await resp.json());
-  } catch (e) {
-    console.error("[RR] Submit error:", e);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const resp = await fetch(`${API_BASE}/api/submit-scan/${scanState.trackerId}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      });
+      const text = await resp.text();
+      try { console.log("[RR] Submitted:", JSON.parse(text)); } catch (e) { console.log("[RR] Response (non-JSON):", text.substring(0, 100)); }
+      if (resp.ok) break;
+      if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
+    } catch (e) {
+      console.error("[RR] Submit error (attempt " + attempt + "):", e.message);
+      if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
+    }
   }
 
   scanState.active = false;
