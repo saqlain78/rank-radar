@@ -73,26 +73,28 @@ async function startScan(msg, onFinish) {
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Create tiny off-screen popup window - invisible to user
+  // Create window then immediately minimize it
   chrome.windows.create({
     url: "about:blank",
-    type: "popup",
-    width: 100,
-    height: 100,
-    left: -9999,
-    top: -9999,
+    type: "normal",
+    width: 400,
+    height: 300,
     focused: false,
   }, (win) => {
     if (chrome.runtime.lastError) {
-      console.log("[RR] Window fallback: using current window", chrome.runtime.lastError.message);
+      console.log("[RR] Window fallback:", chrome.runtime.lastError.message);
       scanState.windowId = null;
-    } else {
-      scanState.windowId = win.id;
-      console.log("[RR] Hidden window created:", win.id);
+      scanNextPage();
+      return;
+    }
+    scanState.windowId = win.id;
+    // Minimize immediately so user doesn't see it
+    chrome.windows.update(win.id, { state: "minimized" }, () => {
+      console.log("[RR] Hidden window created & minimized:", win.id);
       // Remove blank tab
       if (win.tabs && win.tabs[0]) chrome.tabs.remove(win.tabs[0].id, () => {});
-    }
-    scanNextPage();
+      scanNextPage();
+    });
   });
 }
 
