@@ -3,7 +3,7 @@
   "name": "Rank Radar - Amazon Rank Tracker",
   "description": "Scan Amazon keyword rankings directly from your browser. Free, fast, accurate.",
   "version": "1.0.0",
-  "permissions": ["activeTab", "tabs", "storage"],
+  "permissions": ["activeTab", "tabs", "storage", "alarms"],
   "host_permissions": [
     "https://www.amazon.com/*",
     "https://www.amazon.co.uk/*",
