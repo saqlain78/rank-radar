@@ -52,14 +52,22 @@ function persist() {
   fs.writeFileSync(DB_PATH, Buffer.from(db.export()));
 }
 
-function allRows(stmt) {
+function query(d, sql, params) {
+  const stmt = d.prepare(sql);
+  if (params) stmt.bind(params);
+  return stmt;
+}
+
+function allRows(d, sql, params) {
+  const stmt = query(d, sql, params);
   const rows = [];
   while (stmt.step()) rows.push(stmt.getAsObject());
   stmt.free();
   return rows;
 }
 
-function oneRow(stmt) {
+function oneRow(d, sql, params) {
+  const stmt = query(d, sql, params);
   const row = stmt.step() ? stmt.getAsObject() : null;
   stmt.free();
   return row;
@@ -82,7 +90,7 @@ async function createTracker(id, name, marketplace, asins, keywords, tier = "fre
 
 async function getTracker(id) {
   const d = await getDb();
-  const row = oneRow(d.prepare("SELECT * FROM trackers WHERE id = ?").bind([id]));
+  const row = oneRow(d, "SELECT * FROM trackers WHERE id = ?", [id]);
   if (row) {
     row.asins = JSON.parse(row.asins);
     row.keywords = JSON.parse(row.keywords);
@@ -92,7 +100,7 @@ async function getTracker(id) {
 
 async function getAllTrackers() {
   const d = await getDb();
-  const rows = allRows(d.prepare("SELECT * FROM trackers ORDER BY created_at DESC"));
+  const rows = allRows(d, "SELECT * FROM trackers ORDER BY created_at DESC");
   return rows.map(r => ({ ...r, asins: JSON.parse(r.asins), keywords: JSON.parse(r.keywords) }));
 }
 
@@ -123,32 +131,32 @@ async function saveRanking(trackerId, asin, keyword, position, page, sponsored, 
 
 async function getLatestRankings(trackerId) {
   const d = await getDb();
-  return allRows(d.prepare(`
+  return allRows(d, `
     SELECT r.* FROM rankings r
     INNER JOIN (
       SELECT asin, keyword, MAX(checked_at) as max_checked
-      FROM rankings WHERE tracker_id = ?
+      FROM rankings WHERE tracker_id = ?1
       GROUP BY asin, keyword
     ) latest ON r.asin = latest.asin AND r.keyword = latest.keyword AND r.checked_at = latest.max_checked
-    WHERE r.tracker_id = ?
+    WHERE r.tracker_id = ?2
     ORDER BY r.keyword, r.position
-  `).bind([trackerId, trackerId]));
+  `, [trackerId, trackerId]);
 }
 
 async function getKeywordHistory(trackerId, asin, keyword, days = 2) {
   const d = await getDb();
   const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  return allRows(d.prepare(
-    "SELECT date, position FROM rankings WHERE tracker_id=? AND asin=? AND keyword=? AND date>=? ORDER BY date"
-  ).bind([trackerId, asin, keyword, since]));
+  return allRows(d,
+    "SELECT date, position FROM rankings WHERE tracker_id=? AND asin=? AND keyword=? AND date>=? ORDER BY date",
+    [trackerId, asin, keyword, since]);
 }
 
 async function getRankMatrix(trackerId, asin, days = 30) {
   const d = await getDb();
   const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  const rows = allRows(d.prepare(
-    "SELECT keyword, date, position FROM rankings WHERE tracker_id=? AND asin=? AND date>=? ORDER BY keyword, date"
-  ).bind([trackerId, asin, since]));
+  const rows = allRows(d,
+    "SELECT keyword, date, position FROM rankings WHERE tracker_id=? AND asin=? AND date>=? ORDER BY keyword, date",
+    [trackerId, asin, since]);
   const matrix = {};
   for (const r of rows) {
     if (!matrix[r.keyword]) matrix[r.keyword] = {};
@@ -160,9 +168,9 @@ async function getRankMatrix(trackerId, asin, days = 30) {
 async function getAllDates(trackerId, days = 30) {
   const d = await getDb();
   const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-  return allRows(d.prepare(
-    "SELECT DISTINCT date FROM rankings WHERE tracker_id=? AND date>=? ORDER BY date"
-  ).bind([trackerId, since])).map(r => r.date);
+  return allRows(d,
+    "SELECT DISTINCT date FROM rankings WHERE tracker_id=? AND date>=? ORDER BY date",
+    [trackerId, since]).map(r => r.date);
 }
 
 module.exports = {
