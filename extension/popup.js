@@ -1,7 +1,10 @@
 const $ = (id) => document.getElementById(id);
 
-chrome.storage.local.get("trackerId", (data) => {
-  if (data.trackerId) $("trackerId").value = data.trackerId;
+document.addEventListener("DOMContentLoaded", () => {
+  chrome.storage.local.get("trackerId", (data) => {
+    if (data.trackerId) $("trackerId").value = data.trackerId;
+  });
+  $("scanBtn").addEventListener("click", startScan);
 });
 
 function startScan() {
