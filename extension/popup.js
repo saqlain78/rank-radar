@@ -3,14 +3,49 @@ const API = "https://rank-radar.onrender.com";
 
 let trackers = [];
 
+const DRAFT_KEY = "addFormDraft";
+
 document.addEventListener("DOMContentLoaded", () => {
   loadTrackers();
+  restoreDraft();
 
   $("tabTrackers").addEventListener("click", () => switchTab("trackers"));
   $("tabAdd").addEventListener("click", () => switchTab("add"));
   $("btnAdd").addEventListener("click", () => addTracker().catch(e => showAddError(e.message)));
   $("searchInput").addEventListener("input", renderTrackers);
+
+  // Auto-save draft on every input so popup close doesn't lose data
+  for (const id of ["addName", "addAsins", "addKeywords", "addMarketplace"]) {
+    $(id).addEventListener("input", saveDraft);
+    $(id).addEventListener("change", saveDraft);
+  }
 });
+
+function saveDraft() {
+  chrome.storage.local.set({ [DRAFT_KEY]: {
+    name: $("addName").value,
+    asins: $("addAsins").value,
+    keywords: $("addKeywords").value,
+    marketplace: $("addMarketplace").value,
+  }});
+}
+
+function restoreDraft() {
+  chrome.storage.local.get(DRAFT_KEY, (data) => {
+    const d = data[DRAFT_KEY];
+    if (!d) return;
+    if (d.name) $("addName").value = d.name;
+    if (d.asins) $("addAsins").value = d.asins;
+    if (d.keywords) $("addKeywords").value = d.keywords;
+    if (d.marketplace) $("addMarketplace").value = d.marketplace;
+    // If draft has data, auto-switch to Add tab
+    if (d.name || d.asins || d.keywords) switchTab("add");
+  });
+}
+
+function clearDraft() {
+  chrome.storage.local.remove(DRAFT_KEY);
+}
 
 function switchTab(tab) {
   $("tabTrackers").classList.toggle("active", tab === "trackers");
@@ -114,6 +149,7 @@ async function addTracker() {
   $("addKeywords").value = "";
   $("btnAdd").disabled = false;
   $("btnAdd").textContent = "Add & Scan";
+  clearDraft();
 
   switchTab("trackers");
   renderTrackers();
