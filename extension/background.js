@@ -1,30 +1,31 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
 
-let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+let scanState = { active: false, trackerId: null, keywords: [], asins: [], marketplace: "", currentKeyword: 0, currentPage: 1, results: {} };
 let tabKeywordMap = {};
 let scanQueue = [];
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
-chrome.runtime.onInstalled.addListener(() => autoScanAll());
 
 async function autoScanAll() {
   const data = await chrome.storage.local.get("trackers");
   const trackers = data.trackers || [];
   if (!trackers.length) return;
 
+  // Re-create trackers on server (handles DB resets) but use existing IDs
   for (const t of trackers) {
+    if (!t.trackerId) continue;
     try {
-      const resp = await fetch(`${API_BASE}/api/create`, {
+      await fetch(`${API_BASE}/api/create`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: t.name, marketplace: t.marketplace, asins: t.asins.join(","), keywords: t.keywords.join("\n") }),
+        body: JSON.stringify({ id: t.trackerId, name: t.name, marketplace: t.marketplace, asins: t.asins.join(","), keywords: t.keywords.join("\n") }),
       });
-      if (resp.ok) t.trackerId = (await resp.json()).id;
     } catch (e) {}
   }
-  await chrome.storage.local.set({ trackers });
-  scanQueue = trackers.map(t => ({ trackerId: t.trackerId, keywords: t.keywords, asins: t.asins, marketplace: t.marketplace }));
+  scanQueue = trackers.filter(t => t.trackerId).map(t => ({
+    trackerId: t.trackerId, keywords: t.keywords, asins: t.asins, marketplace: t.marketplace
+  }));
   scanNext();
 }
 
@@ -67,41 +68,13 @@ async function startScan(msg, onFinish) {
   const { trackerId, keywords, asins, marketplace } = msg;
   console.log("[RR] Scanning:", trackerId, keywords.length, "keywords");
 
-  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {}, windowId: null };
+  scanState = { active: true, trackerId, keywords, asins, marketplace, currentKeyword: 0, currentPage: 1, results: {} };
   tabKeywordMap = {};
   pendingTab = null;
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  // Create incognito window, then minimize - invisible to user
-  chrome.windows.create({
-    url: "about:blank",
-    incognito: true,
-    focused: false,
-  }, (win) => {
-    if (chrome.runtime.lastError) {
-      console.log("[RR] Incognito failed, trying normal window:", chrome.runtime.lastError.message);
-      // Fallback: normal window
-      chrome.windows.create({ url: "about:blank", focused: false }, (win2) => {
-        if (chrome.runtime.lastError || !win2) {
-          console.log("[RR] All window creation failed, using current window");
-          scanNextPage();
-          return;
-        }
-        scanState.windowId = win2.id;
-        chrome.windows.update(win2.id, { state: "minimized" }, () => {
-          console.log("[RR] Normal window minimized:", win2.id);
-          scanNextPage();
-        });
-      });
-      return;
-    }
-    scanState.windowId = win.id;
-    chrome.windows.update(win.id, { state: "minimized" }, () => {
-      console.log("[RR] Incognito window minimized:", win.id);
-      scanNextPage();
-    });
-  });
+  scanNextPage();
 }
 
 function scanNextPage() {
@@ -126,40 +99,31 @@ function scanNextPage() {
   const url = `https://www.${scanState.marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
   console.log(`[RR] "${keyword}" pg ${page}/${MAX_PAGES} (kw ${scanState.currentKeyword + 1}/${scanState.keywords.length})`);
 
-  const opts = { url, active: false };
-  if (scanState.windowId) opts.windowId = scanState.windowId;
-
-  chrome.tabs.create(opts, (tab) => {
-    if (chrome.runtime.lastError) {
-      const errMsg = chrome.runtime.lastError.message;
-      console.error("[RR] Tab error:", errMsg);
-      // If window gone, clear it and retry in current window
-      if (errMsg.includes("No window")) {
-        scanState.windowId = null;
-        chrome.tabs.create({ url, active: false }, (tab2) => {
-          if (chrome.runtime.lastError) { advanceScan(); return; }
-          setupTabWatcher(tab2, keyword, page);
-        });
+  function tryCreateTab(retries) {
+    chrome.tabs.create({ url, active: false }, (tab) => {
+      if (chrome.runtime.lastError) {
+        const err = chrome.runtime.lastError.message;
+        if (retries > 0 && (err.includes("cannot be edited") || err.includes("dragging"))) {
+          setTimeout(() => tryCreateTab(retries - 1), 2000);
+          return;
+        }
+        console.error("[RR] Tab error:", err);
+        advanceScan();
         return;
       }
-      advanceScan();
-      return;
-    }
-    setupTabWatcher(tab, keyword, page);
-  });
-}
-
-function setupTabWatcher(tab, keyword, page) {
-  tabKeywordMap[tab.id] = keyword;
-  pendingTab = tab.id;
-  setTimeout(() => {
-    if (pendingTab === tab.id && scanState.active) {
-      console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
-      delete tabKeywordMap[tab.id];
-      chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
-      advanceScan();
-    }
-  }, 20000);
+    tabKeywordMap[tab.id] = keyword;
+    pendingTab = tab.id;
+    setTimeout(() => {
+      if (pendingTab === tab.id && scanState.active) {
+        console.log(`[RR] Timeout: "${keyword}" pg ${page}`);
+        delete tabKeywordMap[tab.id];
+        chrome.tabs.remove(tab.id, () => chrome.runtime.lastError);
+        advanceScan();
+      }
+    }, 15000);
+    });
+  }
+  tryCreateTab(3);
 }
 
 let advancing = false;
@@ -179,7 +143,6 @@ function advanceScan() {
 function handleAmazonResults(results, page, tabId) {
   const keyword = tabKeywordMap[tabId];
   if (!keyword) {
-    console.log("[RR] Results from unknown tab", tabId, "- ignoring");
     chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
     return;
   }
@@ -196,18 +159,9 @@ function handleAmazonResults(results, page, tabId) {
 }
 
 async function finishScan() {
-  if (scanState.windowId) {
-    chrome.windows.remove(scanState.windowId, () => chrome.runtime.lastError);
-    scanState.windowId = null;
-  }
-
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
-  console.log("[RR] Done:", scanState.trackerId, kwCount, "keywords,", totalResults, "total results");
-
-  if (totalResults === 0) {
-    console.error("[RR] WARNING: 0 results collected! Content script may not be running.");
-  }
+  console.log("[RR] Scan complete:", scanState.trackerId, kwCount, "keywords,", totalResults, "total results");
 
   const payload = { trackerId: scanState.trackerId, asins: scanState.asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
@@ -217,7 +171,7 @@ async function finishScan() {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const text = await resp.text();
-      try { console.log("[RR] Submitted:", JSON.parse(text)); } catch (e) { console.log("[RR] Response:", text.substring(0, 200)); }
+      console.log("[RR] Submit response:", text.substring(0, 200));
       if (resp.ok) break;
       if (attempt < 3) await new Promise(r => setTimeout(r, 5000));
     } catch (e) {
