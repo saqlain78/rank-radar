@@ -5,6 +5,13 @@ const { v4: uuidv4 } = require("uuid");
 const { findAsinRanks } = require("./scraper");
 const db = require("./database");
 
+process.on("uncaughtException", (err) => {
+  console.error("[UNCAUGHT]", err.message);
+});
+process.on("unhandledRejection", (err) => {
+  console.error("[UNHANDLED]", err?.message || err);
+});
+
 const app = express();
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
@@ -13,12 +20,10 @@ app.use("/static", express.static(path.join(__dirname, "static")));
 let scanQueue = [];
 let scanning = false;
 
-// Landing page
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "templates", "landing.html"));
 });
 
-// Create new tracker
 app.post("/api/create", async (req, res) => {
   try {
     const { name, marketplace, asins, keywords, tier } = req.body;
@@ -44,7 +49,7 @@ app.post("/api/create", async (req, res) => {
     await db.createTracker(id, name, mp, asinList, kwList, plan);
 
     scanQueue.push(id);
-    if (!scanning) processScanQueue();
+    setImmediate(() => { if (!scanning) processScanQueue(); });
 
     res.json({ status: "ok", id, url: `/track/${id}` });
   } catch (e) {
@@ -52,89 +57,112 @@ app.post("/api/create", async (req, res) => {
   }
 });
 
-// Dashboard page
 app.get("/track/:id", async (req, res) => {
-  const tracker = await db.getTracker(req.params.id);
-  if (!tracker) return res.status(404).send("Tracker not found");
-  res.sendFile(path.join(__dirname, "templates", "dashboard.html"));
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).send("Tracker not found");
+    res.sendFile(path.join(__dirname, "templates", "dashboard.html"));
+  } catch (e) {
+    res.status(500).send("Server error");
+  }
 });
 
-// API: get tracker info
 app.get("/api/tracker/:id", async (req, res) => {
-  const tracker = await db.getTracker(req.params.id);
-  if (!tracker) return res.status(404).json({ error: "Not found" });
-  res.json(tracker);
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+    res.json(tracker);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// API: get rankings
 app.get("/api/rankings/:id", async (req, res) => {
-  const tracker = await db.getTracker(req.params.id);
-  if (!tracker) return res.status(404).json({ error: "Not found" });
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
 
-  const latest = await db.getLatestRankings(req.params.id);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const latest = await db.getLatestRankings(req.params.id);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
 
-  for (const r of latest) {
-    const hist = await db.getKeywordHistory(req.params.id, r.asin, r.keyword, 2);
-    const yRank = hist.find(h => h.date === yesterday);
-    r.change = (r.position != null && yRank?.position != null) ? yRank.position - r.position : null;
+    for (const r of latest) {
+      const hist = await db.getKeywordHistory(req.params.id, r.asin, r.keyword, 2);
+      const yRank = hist.find(h => h.date === yesterday);
+      r.change = (r.position != null && yRank?.position != null) ? yRank.position - r.position : null;
+    }
+
+    res.json({ tracker, rankings: latest });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
-
-  res.json({ tracker, rankings: latest });
 });
 
-// API: heatmap data
 app.get("/api/heatmap/:id", async (req, res) => {
-  const { asin, days } = req.query;
-  if (!asin) return res.status(400).json({ error: "asin required" });
-  const matrix = await db.getRankMatrix(req.params.id, asin, parseInt(days) || 30);
-  const dates = await db.getAllDates(req.params.id, parseInt(days) || 30);
-  res.json({ matrix, dates });
-});
-
-// API: trigger manual scan
-app.post("/api/scan/:id", async (req, res) => {
-  const tracker = await db.getTracker(req.params.id);
-  if (!tracker) return res.status(404).json({ error: "Not found" });
-  if (!scanQueue.includes(req.params.id)) {
-    scanQueue.push(req.params.id);
-    if (!scanning) processScanQueue();
+  try {
+    const { asin, days } = req.query;
+    if (!asin) return res.status(400).json({ error: "asin required" });
+    const matrix = await db.getRankMatrix(req.params.id, asin, parseInt(days) || 30);
+    const dates = await db.getAllDates(req.params.id, parseInt(days) || 30);
+    res.json({ matrix, dates });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
-  res.json({ status: "queued" });
 });
 
-// API: scan status
+app.post("/api/scan/:id", async (req, res) => {
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+    if (!scanQueue.includes(req.params.id)) {
+      scanQueue.push(req.params.id);
+      setImmediate(() => { if (!scanning) processScanQueue(); });
+    }
+    res.json({ status: "queued" });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get("/api/scan-status/:id", async (req, res) => {
-  const tracker = await db.getTracker(req.params.id);
-  if (!tracker) return res.status(404).json({ error: "Not found" });
-  res.json({
-    status: tracker.scan_status,
-    last_scan: tracker.last_scan,
-    queued: scanQueue.includes(req.params.id),
-  });
+  try {
+    const tracker = await db.getTracker(req.params.id);
+    if (!tracker) return res.status(404).json({ error: "Not found" });
+    res.json({
+      status: tracker.scan_status,
+      last_scan: tracker.last_scan,
+      queued: scanQueue.includes(req.params.id),
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// API: list all trackers (admin)
 app.get("/api/trackers", async (req, res) => {
-  res.json(await db.getAllTrackers());
+  try {
+    res.json(await db.getAllTrackers());
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// API: delete tracker
 app.delete("/api/tracker/:id", async (req, res) => {
-  await db.deleteTracker(req.params.id);
-  res.json({ status: "deleted" });
+  try {
+    await db.deleteTracker(req.params.id);
+    res.json({ status: "deleted" });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
-// Scan engine
 async function scanTracker(trackerId) {
   const tracker = await db.getTracker(trackerId);
   if (!tracker) return;
 
-  console.log(`[SCAN] ${tracker.name} | ${tracker.keywords.length} keywords | ${tracker.marketplace}`);
+  console.log(`[SCAN] ${tracker.name} | ${tracker.keywords.length} kw | ${tracker.marketplace}`);
   await db.updateTrackerScan(trackerId, "scanning");
 
   const now = new Date().toISOString();
-  let scannedCount = 0;
+  let ok = 0;
   for (const kw of tracker.keywords) {
     console.log(`  > ${kw}`);
     try {
@@ -142,14 +170,14 @@ async function scanTracker(trackerId) {
       for (const [asin, data] of Object.entries(ranks)) {
         await db.saveRanking(trackerId, asin, kw, data.position, data.page, data.sponsored, now);
       }
-      scannedCount++;
+      ok++;
     } catch (e) {
       console.log(`  [ERROR] ${kw}: ${e.message}`);
     }
   }
 
   await db.updateTrackerScan(trackerId, "done");
-  console.log(`[SCAN] ${tracker.name} complete (${scannedCount}/${tracker.keywords.length} keywords)`);
+  console.log(`[SCAN] ${tracker.name} done (${ok}/${tracker.keywords.length})`);
 }
 
 async function processScanQueue() {
@@ -166,21 +194,17 @@ async function processScanQueue() {
   scanning = false;
 }
 
-// Daily scan at 2 AM PKT (21:00 UTC) - low traffic time
 cron.schedule("0 21 * * *", async () => {
-  console.log("[CRON] Starting daily scan for all trackers...");
-  const trackers = await db.getAllTrackers();
-  for (const t of trackers) {
-    if (!scanQueue.includes(t.id)) scanQueue.push(t.id);
+  console.log("[CRON] Daily scan starting...");
+  try {
+    const trackers = await db.getAllTrackers();
+    for (const t of trackers) {
+      if (!scanQueue.includes(t.id)) scanQueue.push(t.id);
+    }
+    if (!scanning) processScanQueue();
+  } catch (e) {
+    console.log("[CRON ERROR]", e.message);
   }
-  if (!scanning) processScanQueue();
-});
-
-process.on("uncaughtException", (err) => {
-  console.error("[UNCAUGHT]", err.message);
-});
-process.on("unhandledRejection", (err) => {
-  console.error("[UNHANDLED]", err?.message || err);
 });
 
 const PORT = process.env.PORT || 5555;

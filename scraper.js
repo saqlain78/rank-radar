@@ -12,6 +12,20 @@ const USER_AGENTS = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 
+function fetchWithTimeout(url, opts, ms = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return fetch(url, { ...opts, signal: controller.signal })
+    .then(async (resp) => {
+      clearTimeout(timer);
+      return resp;
+    })
+    .catch((err) => {
+      clearTimeout(timer);
+      throw err;
+    });
+}
+
 async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
   const results = [];
   let position = 0;
@@ -20,22 +34,17 @@ async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
     const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
 
     try {
-      await sleep(rand(4000, 8000));
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
-      const resp = await fetch(url, {
+      await sleep(rand(3000, 6000));
+      const resp = await fetchWithTimeout(url, {
         headers: {
           "User-Agent": USER_AGENTS[rand(0, USER_AGENTS.length - 1)],
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "en-US,en;q=0.9",
-          "Accept-Encoding": "gzip, deflate, br",
         },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+      }, 12000);
 
-      if (resp.status === 503) {
-        console.log(`  [BLOCKED] 503 on page ${page} for '${keyword}'`);
+      if (resp.status === 503 || resp.status === 429) {
+        console.log(`  [BLOCKED] ${resp.status} on page ${page} for '${keyword}'`);
         break;
       }
       if (resp.status !== 200) {
@@ -43,7 +52,17 @@ async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
         continue;
       }
 
-      const $ = cheerio.load(await resp.text());
+      const html = await Promise.race([
+        resp.text(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("Body read timeout")), 10000)),
+      ]);
+
+      if (html.includes("captcha") || html.includes("robot")) {
+        console.log(`  [CAPTCHA] Amazon CAPTCHA on page ${page} for '${keyword}'`);
+        break;
+      }
+
+      const $ = cheerio.load(html);
       $('[data-component-type="s-search-result"]').each((_, el) => {
         const asin = $(el).attr("data-asin");
         if (!asin) return;
@@ -55,7 +74,8 @@ async function searchAmazon(keyword, marketplace = "amazon.com", maxPages = 3) {
         results.push({ asin: asin.toUpperCase(), position, page, sponsored });
       });
     } catch (e) {
-      console.log(`  [ERROR] ${e.message}`);
+      console.log(`  [ERROR] page ${page}: ${e.message}`);
+      break;
     }
   }
   return results;
