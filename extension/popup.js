@@ -16,20 +16,41 @@ function startScan() {
   $("error").style.display = "none";
   $("status").classList.add("active");
   $("statusText").textContent = "Starting scan...";
+  $("progressBar").style.width = "0%";
 
   chrome.runtime.sendMessage({ type: "START_SCAN", trackerId }, (resp) => {
     if (chrome.runtime.lastError) {
-      showError("Extension error. Try reloading.");
+      showError("Extension error: " + chrome.runtime.lastError.message);
       return;
     }
-    pollStatus();
+    // Wait a bit for the scan to actually start before polling
+    setTimeout(pollStatus, 2000);
   });
 }
 
 function pollStatus() {
   chrome.runtime.sendMessage({ type: "GET_STATUS" }, (status) => {
-    if (!status || !status.active) {
-      $("statusText").textContent = "Scan complete!";
+    if (chrome.runtime.lastError) {
+      showError("Lost connection. Check chrome://extensions for errors.");
+      return;
+    }
+
+    if (!status) {
+      $("statusText").textContent = "Waiting for scan to start...";
+      setTimeout(pollStatus, 2000);
+      return;
+    }
+
+    if (!status.active && status.total === 0) {
+      // Scan hasn't started yet, keep waiting
+      $("statusText").textContent = "Loading tracker data...";
+      setTimeout(pollStatus, 2000);
+      return;
+    }
+
+    if (!status.active && status.total > 0) {
+      // Scan finished
+      $("statusText").textContent = "Scan complete! Check your dashboard.";
       $("progressBar").style.width = "100%";
       $("scanBtn").disabled = false;
       $("scanBtn").textContent = "Scan Again";
