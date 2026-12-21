@@ -4,7 +4,7 @@ const PARALLEL = 5;
 
 let scanState = null;
 let scanQueue = [];
-let hiddenWindowId = null;
+let offscreenReady = false;
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
 
@@ -53,37 +53,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-async function createHiddenWindow() {
-  if (hiddenWindowId) {
-    try {
-      await chrome.windows.get(hiddenWindowId);
-      return;
-    } catch (e) {
-      hiddenWindowId = null;
+async function ensureOffscreen() {
+  if (offscreenReady) return;
+  try {
+    await chrome.offscreen.createDocument({
+      url: "offscreen.html",
+      reasons: ["DOM_PARSER"],
+      justification: "Parse Amazon search HTML to extract product rankings",
+    });
+    offscreenReady = true;
+    console.log("[RR] Offscreen document created");
+  } catch (e) {
+    if (e.message.includes("already exists")) {
+      offscreenReady = true;
+    } else {
+      throw e;
     }
-  }
-  const win = await chrome.windows.create({
-    url: "about:blank",
-    type: "popup",
-    width: 100, height: 100,
-    left: 4000, top: 4000,
-    focused: false,
-  });
-  hiddenWindowId = win.id;
-  console.log(`[RR] Hidden window created: ${hiddenWindowId}`);
-}
-
-async function closeHiddenWindow() {
-  if (hiddenWindowId) {
-    try { await chrome.windows.remove(hiddenWindowId); } catch (e) {}
-    hiddenWindowId = null;
   }
 }
 
 async function runScan(msg) {
   if (scanState) return;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log(`[RR] START: ${trackerId}, ${keywords.length} keywords`);
+  console.log(`[RR] START: ${trackerId}, ${keywords.length} keywords (offscreen mode)`);
 
   scanState = {
     trackerId, keywords, asins, marketplace,
@@ -96,7 +88,7 @@ async function runScan(msg) {
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  await createHiddenWindow();
+  await ensureOffscreen();
 
   for (let i = 0; i < keywords.length; i += PARALLEL) {
     const batch = keywords.slice(i, i + PARALLEL);
@@ -118,10 +110,8 @@ async function runScan(msg) {
 
     scanState.completedKeywords = Math.min(i + PARALLEL, keywords.length);
 
-    if (i + PARALLEL < keywords.length) await sleep(1500 + Math.random() * 1000);
+    if (i + PARALLEL < keywords.length) await sleep(1000 + Math.random() * 1000);
   }
-
-  await closeHiddenWindow();
 
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
@@ -154,95 +144,30 @@ async function scanKeyword(keyword, asins, marketplace) {
     const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
 
     try {
-      const results = await scanOnePage(url, page);
-      allResults.push(...results);
-      console.log(`[RR]   "${keyword}" pg${page}: ${results.length} ASINs`);
+      const response = await chrome.runtime.sendMessage({
+        type: "FETCH_AND_PARSE",
+        url,
+        pageNum: page,
+      });
+
+      if (response.ok) {
+        allResults.push(...response.results);
+        console.log(`[RR]   "${keyword}" pg${page}: ${response.results.length} ASINs`);
+      } else {
+        console.error(`[RR]   "${keyword}" pg${page}: ${response.error}`);
+      }
 
       if (page < MAX_PAGES && upper.every(a => allResults.some(r => r.asin === a))) {
-        console.log(`[RR]   "${keyword}" - all ASINs found, skipping`);
         break;
       }
     } catch (e) {
       console.error(`[RR]   "${keyword}" pg${page} error: ${e.message}`);
     }
 
-    if (page < MAX_PAGES) await sleep(400 + Math.random() * 400);
+    if (page < MAX_PAGES) await sleep(300 + Math.random() * 400);
   }
 
   return allResults;
-}
-
-function scanOnePage(url, pageNum) {
-  return new Promise((resolve, reject) => {
-    chrome.tabs.create({ url, active: false, windowId: hiddenWindowId }, (tab) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-
-      const tabId = tab.id;
-      let polls = 0;
-
-      function pollTab() {
-        polls++;
-        chrome.tabs.get(tabId, (t) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error("Tab gone: " + chrome.runtime.lastError.message));
-            return;
-          }
-
-          if (t.status === "complete") {
-            setTimeout(() => {
-              chrome.scripting.executeScript({
-                target: { tabId },
-                func: extractResults,
-                args: [pageNum],
-              }, (injectionResults) => {
-                chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
-
-                if (chrome.runtime.lastError) {
-                  reject(new Error("Script error: " + chrome.runtime.lastError.message));
-                  return;
-                }
-
-                const results = injectionResults?.[0]?.result || [];
-                resolve(results);
-              });
-            }, 800);
-          } else if (polls >= 25) {
-            chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
-            reject(new Error("Timeout"));
-          } else {
-            setTimeout(pollTab, 1000);
-          }
-        });
-      }
-
-      setTimeout(pollTab, 1500);
-    });
-  });
-}
-
-function extractResults(pageNum) {
-  const results = [];
-  const perPage = 48;
-  let position = 0;
-  document.querySelectorAll('[data-component-type="s-search-result"]').forEach((el) => {
-    const asin = el.getAttribute("data-asin");
-    if (!asin) return;
-    position++;
-    const sponsored = !!(
-      el.querySelector('[data-component-type="sp-sponsored-result"]') ||
-      el.textContent.match(/Sponsored/i)
-    );
-    results.push({
-      asin: asin.toUpperCase(),
-      position: (pageNum - 1) * perPage + position,
-      page: pageNum,
-      sponsored,
-    });
-  });
-  return results;
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
