@@ -146,7 +146,7 @@ footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
 
 <script>
 const TID = window.location.pathname.split('/').pop();
-let tracker = null, rankings = [], currentAsin = null;
+let tracker = null, rankings = [], currentAsin = null, lastKnownStatus = null;
 
 async function load() {
   const r = await fetch(`/api/rankings/${TID}`);
@@ -163,7 +163,6 @@ async function load() {
   renderAsinChips();
   renderTable();
   updateStats();
-  checkScanStatus();
 }
 
 function renderAsinChips() {
@@ -267,18 +266,21 @@ async function checkScanStatus() {
   const banner = document.getElementById('scanBanner');
   const btn = document.getElementById('scanBtn');
   if (d.status === 'scanning' || d.queued) {
+    lastKnownStatus = 'scanning';
     banner.style.display = 'flex';
     banner.className = 'scan-banner scanning';
     document.getElementById('scanText').textContent = 'Scanning keywords... Rankings will update automatically.';
+    banner.querySelector('.spinner').style.display = '';
     btn.disabled = true; btn.textContent = 'Scanning...';
     setTimeout(checkScanStatus, 15000);
-  } else if (d.status === 'done') {
+  } else if (d.status === 'done' && lastKnownStatus === 'scanning') {
+    lastKnownStatus = 'done';
     banner.style.display = 'flex';
     banner.className = 'scan-banner done';
     document.getElementById('scanText').textContent = 'Scan complete! Showing latest rankings.';
     banner.querySelector('.spinner').style.display = 'none';
     btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
-    load(); // Reload data once when scan completes
+    load();
     setTimeout(() => { banner.style.display = 'none'; }, 5000);
   } else {
     banner.style.display = 'none';
@@ -328,6 +330,7 @@ async function submitNewKw() {
 }
 
 load();
+checkScanStatus();
 setInterval(load, 60000);
 </script>
 </body>
