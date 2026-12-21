@@ -255,9 +255,9 @@ function switchTab(name, el) {
 
 async function triggerScan() {
   const btn = document.getElementById('scanBtn');
-  btn.disabled = true; btn.textContent = 'Queued...';
-  await fetch(`/api/scan/${TID}`, { method: 'POST' });
-  checkScanStatus();
+  btn.disabled = true; btn.textContent = 'Refreshing...';
+  await load();
+  btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
 }
 
 async function checkScanStatus() {
