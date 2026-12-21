@@ -57,30 +57,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 async function ensureScanWindow() {
-  if (scanWindowId) {
-    try {
-      await chrome.windows.get(scanWindowId);
-      return;
-    } catch (e) {
-      scanWindowId = null;
-    }
-  }
-  const win = await chrome.windows.create({
-    url: "about:blank",
-    type: "popup",
-    width: 400,
-    height: 300,
-    focused: false,
-    state: "minimized",
-  });
-  scanWindowId = win.id;
+  // Use current window - tabs will be created as inactive
 }
 
 async function closeScanWindow() {
-  if (scanWindowId) {
-    try { await chrome.windows.remove(scanWindowId); } catch (e) {}
-    scanWindowId = null;
-  }
+  // Nothing to close - tabs are removed individually
 }
 
 async function runScan(msg) {
@@ -153,7 +134,6 @@ async function scanKeywordViaTab(keyword, asins, marketplace) {
     try {
       const tab = await chrome.tabs.create({
         url,
-        windowId: scanWindowId,
         active: false,
       });
 
