@@ -179,17 +179,31 @@ async function addTracker() {
   scanTracker(trackers.length - 1);
 }
 
-function scanTracker(idx) {
+async function scanTracker(idx) {
   const t = trackers[idx];
   if (!t) return;
 
   const btn = document.querySelector(`[data-action=scan][data-idx="${idx}"]`);
-  if (btn) { btn.disabled = true; btn.textContent = "..."; }
+  if (btn) { btn.disabled = true; btn.textContent = "Syncing..."; }
 
   const statusEl = $(`status-${idx}`);
   const progressEl = $(`progress-${idx}`);
-  if (statusEl) { statusEl.classList.add("active"); statusEl.textContent = "Starting scan..."; }
+  if (statusEl) { statusEl.classList.add("active"); statusEl.textContent = "Syncing keywords..."; }
   if (progressEl) progressEl.classList.add("active");
+
+  // Sync keywords from server (picks up dashboard-added keywords)
+  try {
+    const r = await fetch(`${API}/api/tracker/${t.trackerId}`);
+    if (r.ok) {
+      const serverData = await r.json();
+      if (serverData.keywords?.length) {
+        t.keywords = serverData.keywords;
+        saveTrackers();
+      }
+    }
+  } catch (e) {}
+
+  if (statusEl) statusEl.textContent = "Starting scan...";
 
   chrome.runtime.sendMessage({
     type: "START_SCAN",

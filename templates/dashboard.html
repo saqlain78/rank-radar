@@ -316,13 +316,9 @@ async function submitNewKw() {
     if (!r.ok) throw new Error(d.error);
 
     msg.style.color = '#3fb950';
-    msg.textContent = `Added ${d.added} keyword(s). Total: ${d.total}. Scanning now...`;
+    msg.textContent = `Added ${d.added} keyword(s). Total: ${d.total}. Scan from extension to get rankings.`;
 
-    // Trigger scan for newly added keywords
-    await fetch(`/api/scan/${TID}`, { method: 'POST' });
-    checkScanStatus();
-
-    setTimeout(() => { toggleAddKw(); load(); }, 2000);
+    setTimeout(() => { toggleAddKw(); load(); }, 2500);
   } catch (e) {
     msg.style.color = '#f85149';
     msg.textContent = e.message;
