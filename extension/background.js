@@ -1,5 +1,6 @@
 const API_BASE = "https://rank-radar.onrender.com";
 const MAX_PAGES = 3;
+const PARALLEL = 5;
 
 let scanState = null;
 let scanQueue = [];
@@ -41,10 +42,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       trackerId: scanState.trackerId,
       current: scanState.completedKeywords,
       total: scanState.totalKeywords,
-      keyword: scanState.currentKeyword || "",
+      keyword: scanState.currentKeyword || "Scanning...",
       page: scanState.currentPage,
-      totalSteps: scanState.totalKeywords * MAX_PAGES,
-      currentStep: scanState.completedKeywords * MAX_PAGES + (scanState.currentPage - 1),
+      totalSteps: scanState.totalKeywords,
+      currentStep: scanState.completedKeywords,
       queueRemaining: scanQueue.length,
     } : { active: false });
   }
@@ -54,7 +55,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 async function runScan(msg) {
   if (scanState) return;
   const { trackerId, keywords, asins, marketplace } = msg;
-  console.log(`[RR] START: ${trackerId}, ${keywords.length} keywords`);
+  console.log(`[RR] START: ${trackerId}, ${keywords.length} keywords (fetch mode, ${PARALLEL} parallel)`);
 
   scanState = {
     trackerId, keywords, asins, marketplace,
@@ -67,43 +68,32 @@ async function runScan(msg) {
 
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
-  for (let ki = 0; ki < keywords.length; ki++) {
-    const keyword = keywords[ki];
-    scanState.currentKeyword = keyword;
-    scanState.completedKeywords = ki;
+  // Process keywords in parallel batches
+  for (let i = 0; i < keywords.length; i += PARALLEL) {
+    const batch = keywords.slice(i, i + PARALLEL);
+    scanState.currentKeyword = batch[0];
 
-    for (let page = 1; page <= MAX_PAGES; page++) {
-      scanState.currentPage = page;
-      const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
+    const promises = batch.map(keyword => scanKeyword(keyword, asins, marketplace));
+    const batchResults = await Promise.allSettled(promises);
 
-      console.log(`[RR] [${ki+1}/${keywords.length}] "${keyword}" pg ${page}`);
-
-      try {
-        const results = await scanOnePage(url);
-        if (!scanState.results[keyword]) scanState.results[keyword] = [];
-        scanState.results[keyword] = scanState.results[keyword].concat(results);
-        console.log(`[RR]   -> ${results.length} results`);
-      } catch (e) {
-        console.error(`[RR]   -> ERROR: ${e.message}`);
+    for (let j = 0; j < batch.length; j++) {
+      const keyword = batch[j];
+      if (batchResults[j].status === "fulfilled") {
+        scanState.results[keyword] = batchResults[j].value;
+      } else {
+        console.error(`[RR] "${keyword}" failed:`, batchResults[j].reason?.message);
+        scanState.results[keyword] = [];
       }
-
-      // Check if ASIN already found - skip remaining pages
-      if (page < MAX_PAGES) {
-        const found = scanState.results[keyword] || [];
-        const upper = asins.map(a => a.toUpperCase());
-        if (upper.every(a => found.some(r => r.asin === a))) {
-          console.log(`[RR]   -> ASIN found, skipping remaining pages`);
-          break;
-        }
-      }
-
-      // Random delay between pages
-      await sleep(500 + Math.random() * 500);
     }
+
+    scanState.completedKeywords = Math.min(i + PARALLEL, keywords.length);
+    console.log(`[RR] Progress: ${scanState.completedKeywords}/${keywords.length}`);
+
+    // Small delay between batches to avoid rate limiting
+    if (i + PARALLEL < keywords.length) await sleep(1000 + Math.random() * 1000);
   }
 
   // Submit results
-  scanState.completedKeywords = keywords.length;
   const kwCount = Object.keys(scanState.results).length;
   const totalResults = Object.values(scanState.results).reduce((s, arr) => s + arr.length, 0);
   console.log(`[RR] DONE: ${kwCount} keywords, ${totalResults} results. Submitting...`);
@@ -116,7 +106,7 @@ async function runScan(msg) {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
       const data = await resp.json();
-      console.log(`[RR] Submit response:`, JSON.stringify(data));
+      console.log(`[RR] Submit:`, JSON.stringify(data));
       if (resp.ok) break;
     } catch (e) {
       console.error(`[RR] Submit attempt ${attempt}: ${e.message}`);
@@ -127,72 +117,70 @@ async function runScan(msg) {
   scanState = null;
 }
 
-function scanOnePage(url) {
-  return new Promise((resolve, reject) => {
-    chrome.tabs.create({ url, active: false }, (tab) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
+async function scanKeyword(keyword, asins, marketplace) {
+  const allResults = [];
+  const upper = asins.map(a => a.toUpperCase());
+
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
+
+    try {
+      const results = await fetchAndParse(url, page);
+      allResults.push(...results);
+      console.log(`[RR] "${keyword}" pg${page}: ${results.length} results`);
+
+      // Skip remaining pages if all ASINs found
+      if (page < MAX_PAGES && upper.every(a => allResults.some(r => r.asin === a))) {
+        console.log(`[RR] "${keyword}" - ASIN found, skipping`);
+        break;
       }
+    } catch (e) {
+      console.error(`[RR] "${keyword}" pg${page} error: ${e.message}`);
+    }
 
-      const tabId = tab.id;
+    if (page < MAX_PAGES) await sleep(300 + Math.random() * 400);
+  }
 
-      // Poll until tab is loaded, then extract
-      let polls = 0;
-      const maxPolls = 30; // 30 * 1s = 30s max
+  return allResults;
+}
 
-      function pollTab() {
-        polls++;
-        chrome.tabs.get(tabId, (t) => {
-          if (chrome.runtime.lastError) {
-            reject(new Error("Tab closed: " + chrome.runtime.lastError.message));
-            return;
-          }
+async function fetchAndParse(url, pageNum) {
+  const resp = await fetch(url, {
+    credentials: "include",
+    headers: {
+      "Accept": "text/html,application/xhtml+xml",
+      "Accept-Language": "en-US,en;q=0.9",
+    }
+  });
 
-          if (t.status === "complete") {
-            // Page loaded! Wait 1s for DOM to settle, then extract
-            setTimeout(() => {
-              chrome.scripting.executeScript({
-                target: { tabId },
-                func: () => {
-                  const results = [];
-                  const urlParams = new URLSearchParams(window.location.search);
-                  const page = parseInt(urlParams.get("page")) || 1;
-                  const perPage = 48;
-                  let position = 0;
-                  document.querySelectorAll('[data-component-type="s-search-result"]').forEach((el) => {
-                    const asin = el.getAttribute("data-asin");
-                    if (!asin) return;
-                    position++;
-                    const sponsored = !!(el.querySelector('[data-component-type="sp-sponsored-result"]') || el.textContent.match(/Sponsored/i));
-                    results.push({ asin: asin.toUpperCase(), position: (page - 1) * perPage + position, page, sponsored });
-                  });
-                  return results;
-                }
-              }, (injectionResults) => {
-                // Close tab first
-                chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const html = await resp.text();
 
-                if (chrome.runtime.lastError) {
-                  reject(new Error("Script error: " + chrome.runtime.lastError.message));
-                  return;
-                }
-                resolve(injectionResults?.[0]?.result || []);
-              });
-            }, 1000);
-          } else if (polls >= maxPolls) {
-            chrome.tabs.remove(tabId, () => chrome.runtime.lastError);
-            reject(new Error("Timeout waiting for page load"));
-          } else {
-            setTimeout(pollTab, 1000);
-          }
-        });
-      }
+  // Parse HTML
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, "text/html");
 
-      // Start polling after 1s
-      setTimeout(pollTab, 1000);
+  const results = [];
+  const perPage = 48;
+  let position = 0;
+
+  doc.querySelectorAll('[data-component-type="s-search-result"]').forEach((el) => {
+    const asin = el.getAttribute("data-asin");
+    if (!asin) return;
+    position++;
+    const sponsored = !!(
+      el.querySelector('[data-component-type="sp-sponsored-result"]') ||
+      el.textContent.match(/Sponsored/i)
+    );
+    results.push({
+      asin: asin.toUpperCase(),
+      position: (pageNum - 1) * perPage + position,
+      page: pageNum,
+      sponsored,
     });
   });
+
+  return results;
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
