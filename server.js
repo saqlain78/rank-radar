@@ -174,6 +174,7 @@ app.post("/api/submit-scan/:id", async (req, res) => {
     let saved = 0;
 
     for (const [keyword, searchResults] of Object.entries(results || {})) {
+      if (!searchResults || searchResults.length === 0) continue;
       for (const targetAsin of (asins || tracker.asins)) {
         const key = targetAsin.toUpperCase();
         const match = searchResults.find((r) => r.asin === key);
