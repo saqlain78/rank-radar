@@ -65,12 +65,11 @@ async function createHiddenWindow() {
   const win = await chrome.windows.create({
     url: "about:blank",
     type: "popup",
-    width: 1, height: 1,
-    left: -9999, top: -9999,
+    width: 100, height: 100,
+    left: 4000, top: 4000,
     focused: false,
   });
   hiddenWindowId = win.id;
-  try { await chrome.windows.update(hiddenWindowId, { state: "minimized" }); } catch (e) {}
   console.log(`[RR] Hidden window created: ${hiddenWindowId}`);
 }
 
