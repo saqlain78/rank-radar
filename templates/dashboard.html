@@ -257,6 +257,41 @@ async function triggerScan() {
   const btn = document.getElementById('scanBtn');
   btn.disabled = true; btn.textContent = 'Refreshing...';
   await load();
+
+  // Check for unscanned keywords (in tracker but no ranking)
+  const rankedKws = new Set(rankings.map(r => r.keyword));
+  const unscanned = tracker.keywords.filter(k => !rankedKws.has(k));
+
+  if (unscanned.length > 0) {
+    btn.textContent = `Scanning ${unscanned.length} new kw...`;
+    lastKnownStatus = 'scanning';
+    const banner = document.getElementById('scanBanner');
+    banner.style.display = 'flex';
+    banner.className = 'scan-banner scanning';
+    banner.querySelector('.spinner').style.display = '';
+    document.getElementById('scanText').textContent = `Scanning ${unscanned.length} new keyword(s)...`;
+
+    try {
+      const ctrl = new AbortController();
+      setTimeout(() => ctrl.abort(), 120000);
+      await fetch(`/api/scan/${TID}`, { method: 'POST', signal: ctrl.signal });
+      // Poll until done or timeout
+      let polls = 0;
+      while (polls < 40) {
+        await new Promise(r => setTimeout(r, 5000));
+        polls++;
+        const sr = await fetch(`/api/scan-status/${TID}`);
+        const sd = await sr.json();
+        document.getElementById('scanText').textContent = `Scanning new keywords... (${polls * 5}s)`;
+        if (sd.status === 'done' || sd.status === 'pending') break;
+      }
+    } catch (e) {}
+
+    banner.style.display = 'none';
+    lastKnownStatus = 'done';
+    await load();
+  }
+
   btn.disabled = false; btn.innerHTML = '&#x25B6; Refresh Now';
 }
 
