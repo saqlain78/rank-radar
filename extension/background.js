@@ -138,9 +138,14 @@ async function runScan(msg) {
 }
 
 async function getAmazonCookies(marketplace) {
-  const domain = `.${marketplace}`;
-  const cookies = await chrome.cookies.getAll({ domain });
-  return cookies.map(c => `${c.name}=${c.value}`).join("; ");
+  const cookies = await chrome.cookies.getAll({ domain: `.${marketplace}` });
+  const cookies2 = await chrome.cookies.getAll({ domain: `www.${marketplace}` });
+  const all = [...cookies, ...cookies2];
+  const unique = {};
+  all.forEach(c => { unique[c.name] = c.value; });
+  const header = Object.entries(unique).map(([k, v]) => `${k}=${v}`).join("; ");
+  console.log(`[RR] Cookies for ${marketplace}: ${Object.keys(unique).length} cookies, ${header.length} chars`);
+  return header;
 }
 
 async function scanKeyword(keyword, asins, marketplace) {
