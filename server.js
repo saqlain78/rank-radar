@@ -196,6 +196,17 @@ app.post("/api/submit-scan/:id", async (req, res) => {
   }
 });
 
+app.post("/api/add-keywords/:id", async (req, res) => {
+  try {
+    const { keywords } = req.body;
+    if (!keywords || !keywords.length) return res.status(400).json({ error: "Keywords required" });
+    const result = await db.addKeywords(req.params.id, keywords);
+    res.json({ status: "ok", added: result.added, total: result.keywords.length });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get("/api/trackers", async (req, res) => {
   try {
     res.json(await db.getAllTrackers());

@@ -71,6 +71,15 @@ tr:hover{background:#1c2128}
 .legend .dot{width:12px;height:12px;border-radius:3px}
 
 footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
+
+.modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;align-items:center;justify-content:center;z-index:999}
+.modal-bg.show{display:flex}
+.modal{background:#161b22;border:1px solid #30363d;border-radius:12px;padding:24px;width:90%;max-width:480px}
+.modal h2{font-size:16px;margin-bottom:12px;color:#58a6ff}
+.modal textarea{width:100%;height:120px;background:#0d1117;border:1px solid #30363d;border-radius:6px;color:#e1e4e8;padding:10px;font-size:13px;resize:vertical}
+.modal .hint{font-size:11px;color:#8b949e;margin:6px 0 12px}
+.modal .btns{display:flex;gap:8px;justify-content:flex-end}
+.modal .msg{font-size:12px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -82,6 +91,7 @@ footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
   <div class="actions">
     <span class="info" id="lastScan">--</span>
     <button class="btn btn-green" id="scanBtn" onclick="triggerScan()">&#x25B6; Refresh Now</button>
+    <button class="btn" onclick="toggleAddKw()">+ Add Keyword</button>
     <a href="/" class="btn">+ New Tracker</a>
   </div>
 </div>
@@ -116,6 +126,19 @@ footer{text-align:center;padding:30px;color:#484f58;font-size:11px}
 
   <div class="tab-content" id="heatmapTab">
     <div id="heatmapBox"><p style="color:#8b949e;text-align:center;padding:30px">Loading heatmap data...</p></div>
+  </div>
+</div>
+
+<div class="modal-bg" id="addKwModal">
+  <div class="modal">
+    <h2>Add Keywords</h2>
+    <textarea id="newKwInput" placeholder="Enter keywords (one per line)&#10;e.g.&#10;police car toys&#10;cop toys for boys"></textarea>
+    <div class="hint">One keyword per line. Duplicates will be skipped.</div>
+    <div class="btns">
+      <button class="btn" onclick="toggleAddKw()">Cancel</button>
+      <button class="btn btn-green" id="addKwBtn" onclick="submitNewKw()">Add & Scan</button>
+    </div>
+    <div class="msg" id="addKwMsg"></div>
   </div>
 </div>
 
@@ -264,6 +287,49 @@ async function checkScanStatus() {
 }
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+function toggleAddKw() {
+  const m = document.getElementById('addKwModal');
+  m.classList.toggle('show');
+  if (!m.classList.contains('show')) {
+    document.getElementById('newKwInput').value = '';
+    document.getElementById('addKwMsg').textContent = '';
+  }
+}
+
+async function submitNewKw() {
+  const raw = document.getElementById('newKwInput').value.trim();
+  if (!raw) return;
+  const keywords = raw.split('\n').map(k => k.trim().toLowerCase()).filter(Boolean);
+  if (!keywords.length) return;
+
+  const btn = document.getElementById('addKwBtn');
+  const msg = document.getElementById('addKwMsg');
+  btn.disabled = true; btn.textContent = 'Adding...';
+
+  try {
+    const r = await fetch(`/api/add-keywords/${TID}`, {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ keywords })
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+
+    msg.style.color = '#3fb950';
+    msg.textContent = `Added ${d.added} keyword(s). Total: ${d.total}. Scanning now...`;
+
+    // Trigger scan for newly added keywords
+    await fetch(`/api/scan/${TID}`, { method: 'POST' });
+    checkScanStatus();
+
+    setTimeout(() => { toggleAddKw(); load(); }, 2000);
+  } catch (e) {
+    msg.style.color = '#f85149';
+    msg.textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Add & Scan';
+  }
+}
 
 load();
 setInterval(load, 60000);
