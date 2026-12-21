@@ -211,21 +211,18 @@ function pollTrackerStatus(idx) {
     const barEl = $(`bar-${idx}`);
     const btn = document.querySelector(`[data-action=scan][data-idx="${idx}"]`);
 
-    if (!status || (!status.active && status.total === 0)) {
-      if (statusEl) statusEl.textContent = "Waiting...";
-      setTimeout(() => pollTrackerStatus(idx), 2000);
-      return;
-    }
-
-    if (!status.active && status.total > 0) {
-      if (statusEl) statusEl.textContent = "✓ Scan complete!";
-      if (barEl) barEl.style.width = "100%";
+    if (!status || !status.active) {
+      if (statusEl) {
+        statusEl.textContent = status?.completed ? "✓ Scan complete!" : "Waiting...";
+      }
+      if (barEl) barEl.style.width = status?.completed ? "100%" : "0%";
       if (btn) { btn.disabled = false; btn.textContent = "Scan"; }
+      if (!status?.completed) setTimeout(() => pollTrackerStatus(idx), 2000);
       return;
     }
 
-    const pct = status.totalSteps ? Math.round((status.currentStep / status.totalSteps) * 100) : 0;
-    if (statusEl) statusEl.textContent = `"${status.keyword}" pg ${status.page}/${MAX_PAGES} (${status.current + 1}/${status.total} kws)`;
+    const pct = status.total ? Math.round((status.current / status.total) * 100) : 0;
+    if (statusEl) statusEl.textContent = `"${status.keyword}" (${status.current}/${status.total} kws)`;
     if (barEl) barEl.style.width = pct + "%";
 
     setTimeout(() => pollTrackerStatus(idx), 1500);

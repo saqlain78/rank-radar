@@ -5,6 +5,7 @@ const PARALLEL = 5;
 let scanState = null;
 let scanQueue = [];
 let offscreenReady = false;
+let lastCompletedTracker = null;
 
 chrome.runtime.onStartup.addListener(() => autoScanAll());
 
@@ -38,17 +39,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     runScan(msg);
   }
   if (msg.type === "GET_STATUS") {
-    sendResponse(scanState ? {
-      active: true,
-      trackerId: scanState.trackerId,
-      current: scanState.completedKeywords,
-      total: scanState.totalKeywords,
-      keyword: scanState.currentKeyword || "Scanning...",
-      page: scanState.currentPage,
-      totalSteps: scanState.totalKeywords,
-      currentStep: scanState.completedKeywords,
-      queueRemaining: scanQueue.length,
-    } : { active: false });
+    if (scanState) {
+      sendResponse({
+        active: true,
+        trackerId: scanState.trackerId,
+        current: scanState.completedKeywords,
+        total: scanState.totalKeywords,
+        keyword: scanState.currentKeyword || "Scanning...",
+        queueRemaining: scanQueue.length,
+      });
+    } else {
+      sendResponse({ active: false, completed: !!lastCompletedTracker });
+      lastCompletedTracker = null;
+    }
   }
   return true;
 });
@@ -133,6 +136,7 @@ async function runScan(msg) {
     }
   }
 
+  lastCompletedTracker = trackerId;
   scanState = null;
 }
 
