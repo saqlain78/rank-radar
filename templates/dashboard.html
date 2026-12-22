@@ -238,8 +238,9 @@ function renderTable() {
       varCol = '<span style="color:#8b949e">--</span>';
     }
     const mp = tracker ? tracker.marketplace : 'amazon.com';
-    const amzLink = `https://www.${mp}/s?k=${encodeURIComponent(r.keyword)}`;
-    return `<tr><td>${i+1}</td><td>${esc(r.keyword)} <a href="${amzLink}" target="_blank" class="kw-link" title="Search on Amazon">&#x2192;</a></td><td><code>${r.asin}</code></td><td><span class="badge ${bc}">${disp}</span></td><td>${r.page||'--'}</td><td>${ch}</td><td>${varCol}</td><td>${r.sponsored?'Yes':''}</td><td style="color:#8b949e;font-size:11px">${r.checked_at?r.checked_at.slice(0,16).replace('T',' '):''}</td></tr>`;
+    const cleanKw = r.keyword.replace(/[\r\n\\]+$/g, '').trim();
+    const amzLink = `https://www.${mp}/s?k=${encodeURIComponent(cleanKw)}`;
+    return `<tr><td>${i+1}</td><td>${esc(cleanKw)} <a href="${amzLink}" target="_blank" class="kw-link" title="Search on Amazon">&#x2192;</a></td><td><code>${r.asin}</code></td><td><span class="badge ${bc}">${disp}</span></td><td>${r.page||'--'}</td><td>${ch}</td><td>${varCol}</td><td>${r.sponsored?'Yes':''}</td><td style="color:#8b949e;font-size:11px">${r.checked_at?r.checked_at.slice(0,16).replace('T',' '):''}</td></tr>`;
   }).join('');
 }
 

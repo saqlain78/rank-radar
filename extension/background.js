@@ -100,6 +100,8 @@ async function runScan(msg) {
 
   await ensureOffscreen();
 
+  keywords = keywords.map(k => k.replace(/[\r\n\\]+$/g, '').trim()).filter(Boolean);
+
   for (let i = 0; i < keywords.length; i += PARALLEL) {
     const batch = keywords.slice(i, i + PARALLEL);
     scanState.currentKeyword = batch.join(", ");

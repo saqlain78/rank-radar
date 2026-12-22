@@ -132,7 +132,8 @@ async function addKeywords(id, newKeywords) {
   const tracker = await getTracker(id);
   if (!tracker) throw new Error("Tracker not found");
   const existing = tracker.keywords.map(k => k.toLowerCase());
-  const added = newKeywords.filter(k => !existing.includes(k.toLowerCase()));
+  const cleaned = newKeywords.map(k => k.trim().replace(/[\r\n\\]+$/g, '').trim()).filter(Boolean);
+  const added = cleaned.filter(k => !existing.includes(k.toLowerCase()));
   if (!added.length) return { added: 0, keywords: tracker.keywords };
   const updated = [...tracker.keywords, ...added];
   await pool.query("UPDATE trackers SET keywords = $1 WHERE id = $2", [JSON.stringify(updated), id]);
