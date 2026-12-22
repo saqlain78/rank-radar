@@ -137,21 +137,9 @@ async function runScan(msg) {
   scanState = null;
 }
 
-async function getAmazonCookies(marketplace) {
-  const cookies = await chrome.cookies.getAll({ domain: `.${marketplace}` });
-  const cookies2 = await chrome.cookies.getAll({ domain: `www.${marketplace}` });
-  const all = [...cookies, ...cookies2];
-  const unique = {};
-  all.forEach(c => { unique[c.name] = c.value; });
-  const header = Object.entries(unique).map(([k, v]) => `${k}=${v}`).join("; ");
-  console.log(`[RR] Cookies for ${marketplace}: ${Object.keys(unique).length} cookies, ${header.length} chars`);
-  return header;
-}
-
 async function scanKeyword(keyword, asins, marketplace) {
   const allResults = [];
   const upper = asins.map(a => a.toUpperCase());
-  const cookieHeader = await getAmazonCookies(marketplace);
 
   for (let page = 1; page <= MAX_PAGES; page++) {
     const url = `https://www.${marketplace}/s?k=${encodeURIComponent(keyword)}&page=${page}`;
@@ -161,7 +149,6 @@ async function scanKeyword(keyword, asins, marketplace) {
         type: "FETCH_AND_PARSE",
         url,
         pageNum: page,
-        cookieHeader,
       });
 
       if (response.ok) {

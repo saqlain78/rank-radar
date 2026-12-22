@@ -1,43 +1,31 @@
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "FETCH_AND_PARSE") {
-    fetchWithXHR(msg.url, msg.pageNum, msg.cookieHeader)
+    fetchAndParse(msg.url, msg.pageNum)
       .then(results => sendResponse({ ok: true, results }))
       .catch(e => sendResponse({ ok: false, error: e.message }));
     return true;
   }
 });
 
-function fetchWithXHR(url, pageNum, cookieHeader) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("GET", url, true);
-    xhr.setRequestHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-    xhr.setRequestHeader("Accept-Language", "en-US,en;q=0.9");
-    if (cookieHeader) {
-      try { xhr.setRequestHeader("Cookie", cookieHeader); } catch (e) {}
+async function fetchAndParse(url, pageNum) {
+  const resp = await fetch(url, {
+    credentials: "include",
+    headers: {
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
     }
-    xhr.timeout = 20000;
-    xhr.onload = function () {
-      if (xhr.status !== 200) {
-        reject(new Error(`HTTP ${xhr.status}`));
-        return;
-      }
-      const html = xhr.responseText;
-      if (html.includes("captcha") || html.includes("robot check") || html.includes("Robot Check")) {
-        reject(new Error("CAPTCHA"));
-        return;
-      }
-      resolve(parseHTML(html, pageNum));
-    };
-    xhr.onerror = () => reject(new Error("Network error"));
-    xhr.ontimeout = () => reject(new Error("Timeout"));
-    xhr.send();
   });
-}
 
-function parseHTML(html, pageNum) {
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+  const html = await resp.text();
+
+  if (html.includes("captcha") || html.includes("robot check")) {
+    throw new Error("CAPTCHA");
+  }
+
   const parser = new DOMParser();
   const doc = parser.parseFromString(html, "text/html");
+
   const results = [];
   const perPage = 48;
   let position = 0;
@@ -58,6 +46,6 @@ function parseHTML(html, pageNum) {
     });
   });
 
-  console.log(`[RR-offscreen] pg${pageNum}: ${results.length} results, HTML: ${html.length} chars, title: "${doc.title}"`);
+  console.log(`[RR-offscreen] pg${pageNum}: ${results.length} results, HTML: ${html.length} chars`);
   return results;
 }
