@@ -87,6 +87,15 @@ async function runScan(msg) {
     currentKeyword: "",
   };
 
+  // Wake up Render server before scan
+  for (let w = 0; w < 3; w++) {
+    try {
+      const wr = await fetch(`${API_BASE}/api/scan-status/${trackerId}`);
+      const wt = await wr.text();
+      if (!wt.startsWith("<")) break;
+    } catch (e) {}
+    await sleep(5000);
+  }
   try { await fetch(`${API_BASE}/api/scan-start/${trackerId}`, { method: "POST" }); } catch (e) {}
 
   await ensureOffscreen();
@@ -119,17 +128,26 @@ async function runScan(msg) {
 
   const payload = { asins, results: scanState.results, scannedAt: new Date().toISOString() };
 
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  for (let attempt = 1; attempt <= 5; attempt++) {
     try {
+      // Wake up server first if needed
+      if (attempt > 1) await fetch(`${API_BASE}/api/scan-status/${trackerId}`).catch(() => {});
+
       const resp = await fetch(`${API_BASE}/api/submit-scan/${trackerId}`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
       });
-      const data = await resp.json();
-      console.log(`[RR] Submit response:`, JSON.stringify(data));
-      if (resp.ok) break;
+      const text = await resp.text();
+      if (text.startsWith("<")) {
+        console.error(`[RR] Submit attempt ${attempt}: server returned HTML (probably waking up)`);
+        if (attempt < 5) { await sleep(5000 * attempt); continue; }
+      } else {
+        const data = JSON.parse(text);
+        console.log(`[RR] Submit response:`, JSON.stringify(data));
+        if (resp.ok) break;
+      }
     } catch (e) {
       console.error(`[RR] Submit attempt ${attempt}: ${e.message}`);
-      if (attempt < 3) await sleep(3000);
+      if (attempt < 5) await sleep(5000 * attempt);
     }
   }
 
